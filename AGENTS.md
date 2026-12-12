@@ -76,3 +76,4 @@ npm run typecheck   # Typecheck shared & mobile
 npm run lint        # Lint api & web
 npm run test:api    # Chạy unit tests của api
 ```
+

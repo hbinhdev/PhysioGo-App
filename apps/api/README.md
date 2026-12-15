@@ -124,3 +124,11 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 ## License
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+
+## Authentication
+Run npm run build:shared, npm run build:api and npm run migration:run -w api from repository root. Configure apps/api/.env (ignored). Set ACCESS_TOKEN_SECRET to a unique random 48-byte base64url key. Use NODE_ENV=production and explicit HTTPS CORS_ORIGIN values separated by commas without spaces. Deploy web and API same-site. Set API_PORT=8080 locally. Forward the real client address only through a trusted proxy and enforce shared rate limits at the edge for multiple instances.
+Set OWNER_EMAIL and OWNER_PASSWORD (12–128 characters) temporarily in the process environment, run npm run owner:create -w api once, then unset both. Never commit credentials.
+Use credentials: include on fetch, Origin from the browser and X-CSRF: 1 on writes. Prefix /api/v1/auth. POST login {email,password}, GET me, POST refresh once on 401 (serialize across tabs), POST logout, POST password {currentPassword,newPassword}. Owner only POST staff {email,password,role} with RECEPTIONIST or TECHNICIAN, PATCH staff/:id {active}. Access lasts up to 24 hours, refresh rotates within seven days from login. Reuse revokes the session. Protected routes require an active session by default. Use @Roles for narrower permissions and check record ownership in domain services.
+For local verification run npm run test:auth -w api after migration and build. The test creates and cleans temporary users.
+
+Email OTP is mandatory. Configure SMTP_SERVICE=gmail, SMTP_HOST=smtp.gmail.com, SMTP_PORT=587 (STARTTLS), SMTP_MAIL and SMTP_PASSWORD (Google app password) in apps/api/.env. Restart after changing credentials. POST login returns 202 with challengeId and no cookies. POST verify-otp with {challengeId,code} (six digits as a string) within five minutes. After five mistakes request a new code. Resend by repeating login after 60 seconds. Only verification sets cookies.

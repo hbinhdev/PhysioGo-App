@@ -1,7 +1,9 @@
+import { Public } from '../modules/auth/auth.guard.js';
 import { Controller, Get, HttpCode, HttpStatus } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import type { HealthCheckResponse } from '@app/shared';
 
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(private readonly dataSource: DataSource) {}
@@ -24,4 +26,3 @@ export class HealthController {
     };
   }
 }
-

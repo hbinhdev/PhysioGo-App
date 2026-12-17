@@ -1,3 +1,5 @@
+import { DocumentStorage } from '../dist/modules/providers/document-storage.js';
+import { providerTests } from './providers.integration.mjs';
 import { OtpMailer } from '../dist/modules/auth/otp-mailer.js';
 import { LoginOtp } from '../dist/modules/auth/entities/otp.entity.js';
 import 'dotenv/config';
@@ -52,6 +54,15 @@ const post = (route, cookie = '') =>
     .set('Cookie', cookie);
 const cookies = (r) =>
   r.headers['set-cookie'].map((v) => v.split(';')[0]).join('; ');
+const images = new Map();
+const storage = app.get(DocumentStorage);
+storage.upload = async (bytes) => {
+  const id = randomUUID();
+  images.set(id, bytes);
+  return id;
+};
+storage.download = async (id) => images.get(id);
+storage.remove = async (id) => images.delete(id);
 const inbox = new Map();
 app.get(OtpMailer).send = async (email, code) => {
   inbox.set(email, code);
@@ -138,6 +149,18 @@ try {
   const b = cookies(await signIn(customer));
   await get('users', b).expect(403);
   await write('admins', second, b).expect(403);
+  await providerTests({
+    images,
+    storage,
+    db: app.get(DataSource),
+    api,
+    admin,
+    headers,
+    get,
+    write,
+    a,
+    b,
+  });
   const path = 'users/' + member.id;
   const sessions = await get(path + '/sessions').expect(200);
   assert.equal(sessions.body.meta.totalItems, 1);

@@ -6,23 +6,20 @@ import {
   Injectable,
   HttpException,
   UnauthorizedException,
-  ConflictException,
-  NotFoundException,
-  ForbiddenException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 
-import { DataSource, LessThanOrEqual, QueryFailedError } from 'typeorm';
+import { DataSource, LessThanOrEqual } from 'typeorm';
 import { randomUUID, createHash } from 'node:crypto';
 import { hash, verify } from 'argon2';
-import { User, Role, type Principal } from './entities/user.entity.js';
+import {
+  User,
+  effectiveStatus,
+  UserStatus,
+  type Principal,
+} from './entities/user.entity.js';
 import { Session } from './entities/session.entity.js';
-import type {
-  LoginDto,
-  OtpDto,
-  ChangePasswordDto,
-  CreateStaffDto,
-} from './dto/auth.dto.js';
+import type { LoginDto, OtpDto, ChangePasswordDto } from './dto/auth.dto.js';
 const digest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 const profile = ({ id, email, role }: User): Principal => ({ id, email, role });
@@ -49,7 +46,8 @@ export class AuthService {
   }
   private issue(s: Session, user: User) {
     const remaining = Math.ceil((s.expiresAt.getTime() - Date.now()) / 1000);
-    if (remaining <= 0 || !user.active) throw new UnauthorizedException();
+    if (remaining <= 0 || effectiveStatus(user) !== UserStatus.Active)
+      throw new UnauthorizedException();
     const sign = (audience: string, expiresIn: number) =>
       this.jwt.sign(
         { sid: s.id },
@@ -90,13 +88,14 @@ export class AuthService {
       const current = await tx.findOne(User, {
         where: {
           id: user.id,
-          active: true,
+
           passwordHash: user.passwordHash,
           email: input.email.toLowerCase(),
         },
         lock: { mode: 'pessimistic_write' },
       });
-      if (!current) throw new UnauthorizedException();
+      if (!current || effectiveStatus(current) !== UserStatus.Active)
+        throw new UnauthorizedException();
       const previous = await tx.findOneBy(LoginOtp, { userId: user.id });
       if (previous && Date.now() - previous.sentAt.getTime() < 60000)
         throw new HttpException('Wait before requesting another code', 429);
@@ -136,7 +135,7 @@ export class AuthService {
       const pending = await tx.findOneBy(LoginOtp, { challengeId });
       if (!pending) return null;
       const current = await tx.findOne(User, {
-        where: { id: pending.userId, active: true },
+        where: { id: pending.userId },
         lock: { mode: 'pessimistic_write' },
       });
       const otp = await tx.findOne(LoginOtp, {
@@ -145,6 +144,7 @@ export class AuthService {
       });
       if (
         !current ||
+        effectiveStatus(current) !== UserStatus.Active ||
         !otp ||
         !otp.mac ||
         otp.attempts >= 5 ||
@@ -165,6 +165,7 @@ export class AuthService {
       const s = tx.create(Session, {
         id: randomUUID(),
         userId: current.id,
+        verifiedAt: new Date(),
         expiresAt: new Date(Date.now() + 7 * 86400000),
       });
       const tokens = this.issue(s, current);
@@ -180,15 +181,19 @@ export class AuthService {
       where: { id: c.sid, userId: c.sub },
       relations: { user: true },
     });
-    if (!s?.user.active || s.expiresAt <= new Date())
+    if (
+      !s ||
+      effectiveStatus(s.user) !== UserStatus.Active ||
+      s.expiresAt <= new Date()
+    )
       throw new UnauthorizedException();
-    return profile(s.user);
+    return { principal: profile(s.user), sessionId: s.id };
   }
   async refresh(token: string) {
     const c = this.claims(token, 'refresh');
     const result = await this.db.transaction(async (tx) => {
       const user = await tx.findOne(User, {
-        where: { id: c.sub, active: true },
+        where: { id: c.sub },
         lock: { mode: 'pessimistic_write' },
       });
       const s = await tx.findOneBy(Session, { id: c.sid, userId: c.sub });
@@ -216,35 +221,6 @@ export class AuthService {
         if (!(error instanceof UnauthorizedException)) throw error;
       }
     }
-  }
-  async create(input: CreateStaffDto) {
-    try {
-      const user = await this.db.getRepository(User).save({
-        email: input.email.toLowerCase(),
-        role: input.role,
-        passwordHash: await hash(input.password),
-      });
-      return profile(user);
-    } catch (e) {
-      if (
-        e instanceof QueryFailedError &&
-        Reflect.get(e.driverError, 'code') === '23505'
-      )
-        throw new ConflictException();
-      throw e;
-    }
-  }
-  async status(id: string, active: boolean) {
-    await this.db.transaction(async (tx) => {
-      const user = await tx.findOneBy(User, { id });
-      if (!user) throw new NotFoundException();
-      if (user.role === Role.Owner) throw new ForbiddenException();
-      await tx.update(User, id, { active });
-      if (!active) {
-        await tx.delete(LoginOtp, { userId: id });
-        await tx.delete(Session, { userId: id });
-      }
-    });
   }
   async change(id: string, input: ChangePasswordDto) {
     const user = await this.db

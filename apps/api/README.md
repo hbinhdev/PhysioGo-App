@@ -127,8 +127,28 @@ Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
 
 ## Authentication
 Run npm run build:shared, npm run build:api and npm run migration:run -w api from repository root. Configure apps/api/.env (ignored). Set ACCESS_TOKEN_SECRET to a unique random 48-byte base64url key. Use NODE_ENV=production and explicit HTTPS CORS_ORIGIN values separated by commas without spaces. Deploy web and API same-site. Set API_PORT=8080 locally. Forward the real client address only through a trusted proxy and enforce shared rate limits at the edge for multiple instances.
-Set OWNER_EMAIL and OWNER_PASSWORD (12–128 characters) temporarily in the process environment, run npm run owner:create -w api once, then unset both. Never commit credentials.
-Use credentials: include on fetch, Origin from the browser and X-CSRF: 1 on writes. Prefix /api/v1/auth. POST login {email,password}, GET me, POST refresh once on 401 (serialize across tabs), POST logout, POST password {currentPassword,newPassword}. Owner only POST staff {email,password,role} with RECEPTIONIST or TECHNICIAN, PATCH staff/:id {active}. Access lasts up to 24 hours, refresh rotates within seven days from login. Reuse revokes the session. Protected routes require an active session by default. Use @Roles for narrower permissions and check record ownership in domain services.
+Set ADMIN_EMAIL and ADMIN_PASSWORD (12–128 characters) temporarily in the process environment, run npm run admin:create -w api once, then unset both. Never commit credentials.
+Use credentials: include on fetch, Origin from the browser and X-CSRF: 1 on writes. Prefix /api/v1/auth. POST login {email,password}, GET me, POST refresh once on 401 (serialize across tabs), POST logout, POST password {currentPassword,newPassword}. Access lasts up to 24 hours, refresh rotates within seven days from login. Reuse revokes the session. Protected routes require an active session by default. Use @Roles for narrower permissions and check record ownership in domain services.
 For local verification run npm run test:auth -w api after migration and build. The test creates and cleans temporary users.
 
 Email OTP is mandatory. Configure SMTP_SERVICE=gmail, SMTP_HOST=smtp.gmail.com, SMTP_PORT=587 (STARTTLS), SMTP_MAIL and SMTP_PASSWORD (Google app password) in apps/api/.env. Restart after changing credentials. POST login returns 202 with challengeId and no cookies. POST verify-otp with {challengeId,code} (six digits as a string) within five minutes. After five mistakes request a new code. Resend by repeating login after 60 seconds. Only verification sets cookies.
+
+## Admin accounts
+Use /api/v1/admin with ADMIN cookies and the same CSRF headers as auth. The former /auth/staff routes are removed. The migration maps OWNER to ADMIN and stops if legacy staff require manual classification. Run on a backup first outside local development.
+
+| Method | Path | Inputs |
+| --- | --- | --- |
+| GET | /users | page, limit (1–100), role, status, search (email), sortBy (email or createdAt), sortOrder (ASC or DESC) |
+| GET | /admins | Same as users with fixed ADMIN role |
+| POST | /admins | email and password (12–128 characters) |
+| GET | /users/:id | Current account status |
+| GET | /users/:id/sessions | Active sessions only |
+| GET | /users/:id/activity | Audit records targeting this user |
+| POST | /users/:id/suspend | reason and suspendedUntil (future ISO date with offset) |
+| POST | /users/:id/ban | reason |
+| POST | /users/:id/reactivate | reason |
+| POST | /users/:id/revoke-sessions | reason |
+| GET | /audit-logs | Optional targetId, actorId and action |
+| GET | /audit-logs/:id | Single event |
+
+Lists return success, data and meta (page, limit, totalItems, totalPages). All writes to admin accounts require a login OTP verified within five minutes. On 403 RECENT_OTP_REQUIRED sign in again. Refresh does not extend this window. Self-locking is forbidden. Account actions invalidate all sessions and pending login codes. Temporary suspensions expire automatically at read time. Audit history covers these management actions only.

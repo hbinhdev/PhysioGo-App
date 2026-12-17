@@ -8,7 +8,7 @@
   "type": "module",
   "scripts": {
     "test:auth": "node test/auth.integration.mjs",
-    "owner:create": "node dist/database/bootstrap-owner.js",
+    "admin:create": "node dist/database/bootstrap-admin.js",
     "build": "nest build",
     "deploy": "nest deploy",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",

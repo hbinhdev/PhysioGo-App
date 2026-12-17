@@ -1,3 +1,4 @@
+import { UsersModule } from './modules/users/users.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { AuthGuard } from './modules/auth/auth.guard.js';
 import { Module } from '@nestjs/common';
@@ -44,6 +45,7 @@ import { HealthController } from './health/health.controller.js';
       }),
     }),
     AuthModule,
+    UsersModule,
     ThrottlerModule.forRoot([
       {
         ttl: 60000,

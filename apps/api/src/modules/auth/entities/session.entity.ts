@@ -7,6 +7,7 @@ export class Session {
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'userId' })
   user: User;
+  @Column({ type: 'timestamptz', nullable: true }) verifiedAt: Date | null;
   @Column() refreshHash: string;
   @Column('timestamptz') expiresAt: Date;
 }

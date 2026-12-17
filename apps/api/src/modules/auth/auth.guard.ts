@@ -10,7 +10,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service.js';
 import type { Principal, Role } from './entities/user.entity.js';
-export type AuthRequest = Request & { principal: Principal };
+export type AuthRequest = Request & { principal: Principal; sessionId: string };
 export const Public = () => SetMetadata('public', true);
 export const Roles = (...roles: Role[]) => SetMetadata('roles', roles);
 export const readCookie = (req: Request, name: string): string => {
@@ -45,9 +45,11 @@ export class AuthGuard implements CanActivate {
     }
     if (this.reflector.getAllAndOverride<boolean>('public', targets))
       return true;
-    req.principal = await this.auth.authenticate(
+    const identity = await this.auth.authenticate(
       readCookie(req, this.config.getOrThrow<string>('ACCESS_COOKIE_NAME')),
     );
+    req.principal = identity.principal;
+    req.sessionId = identity.sessionId;
     const roles = this.reflector.getAllAndOverride<Role[]>('roles', targets);
     if (roles && !roles.includes(req.principal.role))
       throw new ForbiddenException();

@@ -2,6 +2,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LoginScreen } from './src/screens/LoginScreen';
+import { ProfileScreen } from './src/screens/ProfileScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
 import {
   WelcomeRoleScreen,
@@ -10,7 +11,7 @@ import {
 import type { AuthUser } from './src/services/authApi';
 import { COLORS, RADII, SPACING } from './src/theme/tokens';
 
-type ScreenMode = 'WELCOME' | 'LOGIN' | 'REGISTER' | 'GUEST_HOME';
+type ScreenMode = 'WELCOME' | 'LOGIN' | 'REGISTER' | 'PROFILE' | 'GUEST_HOME';
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenMode>('WELCOME');
@@ -24,7 +25,12 @@ export default function App() {
 
   const handleAuthSuccess = (user: AuthUser) => {
     setAuthUser(user);
-    setScreen(user.isNewUser ? 'REGISTER' : 'GUEST_HOME');
+    setScreen(user.isNewUser ? 'REGISTER' : 'PROFILE');
+  };
+
+  const handleLogout = () => {
+    setAuthUser(null);
+    setScreen('WELCOME');
   };
 
   const handleNavigateRegister = () => {
@@ -55,11 +61,20 @@ export default function App() {
         <RegisterScreen
           initialRole={selectedRole}
           verifiedEmail={authUser?.email ?? ''}
+          accessToken={authUser?.accessToken}
           onBack={() => setScreen('LOGIN')}
           onComplete={(user) => {
             if (user) setAuthUser(user);
-            setScreen('GUEST_HOME');
+            setScreen('PROFILE');
           }}
+        />
+      )}
+
+      {screen === 'PROFILE' && authUser && (
+        <ProfileScreen
+          authUser={authUser}
+          onBack={() => setScreen('GUEST_HOME')}
+          onLogout={handleLogout}
         />
       )}
 
@@ -75,11 +90,23 @@ export default function App() {
               ? `Đã đăng nhập: ${authUser.email} (${authUser.role})`
               : 'Chế độ xem trước chưa đăng nhập.'}
           </Text>
+          {authUser && (
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={() => setScreen('PROFILE')}
+            >
+              <Text style={styles.backBtnText}>Xem & Lưu hồ sơ cá nhân</Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
-            style={styles.backBtn}
+            style={authUser ? styles.secondaryBtn : styles.backBtn}
             onPress={() => setScreen('WELCOME')}
           >
-            <Text style={styles.backBtnText}>← Quay lại màn hình chính</Text>
+            <Text
+              style={authUser ? styles.secondaryBtnText : styles.backBtnText}
+            >
+              ← Quay lại màn hình chính
+            </Text>
           </TouchableOpacity>
         </View>
       )}
@@ -121,6 +148,19 @@ const styles = StyleSheet.create({
   },
   backBtnText: {
     color: COLORS.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  secondaryBtn: {
+    marginTop: SPACING.xs,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  secondaryBtnText: {
+    color: COLORS.textSecondary,
     fontSize: 14,
     fontWeight: '600',
   },

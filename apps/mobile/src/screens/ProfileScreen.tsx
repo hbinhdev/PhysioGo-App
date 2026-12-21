@@ -48,8 +48,8 @@ const VERIFICATION_BADGE: Record<
   },
   APPROVED: {
     label: 'Chuyên gia đã xác thực',
-    bg: COLORS.successSoft,
-    border: COLORS.successBorder,
+    bg: COLORS.primarySoft,
+    border: COLORS.primaryBorder,
     text: COLORS.success,
   },
   REJECTED: {
@@ -723,7 +723,7 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: RADII.full,
+    borderRadius: RADII.pill,
     backgroundColor: '#FEF2F2',
   },
   logoutText: {
@@ -753,7 +753,7 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
     padding: SPACING.lg,
     borderRadius: RADII.lg,
-    backgroundColor: COLORS.surfaceSubtle,
+    backgroundColor: COLORS.surfaceMuted,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
@@ -788,7 +788,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: RADII.full,
+    borderRadius: RADII.pill,
     backgroundColor: COLORS.primarySoft,
   },
   roleBadgeText: {
@@ -817,9 +817,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.sm + 2,
     borderRadius: RADII.md,
-    backgroundColor: COLORS.successSoft,
+    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: COLORS.successBorder,
+    borderColor: COLORS.primaryBorder,
   },
   successBannerText: {
     fontSize: 13,
@@ -950,10 +950,10 @@ const styles = StyleSheet.create({
   goalChip: {
     paddingHorizontal: SPACING.md,
     paddingVertical: 9,
-    borderRadius: RADII.full,
+    borderRadius: RADII.pill,
     borderWidth: 1,
     borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceSubtle,
+    backgroundColor: COLORS.surfaceMuted,
   },
   goalChipActive: {
     borderColor: COLORS.primary,

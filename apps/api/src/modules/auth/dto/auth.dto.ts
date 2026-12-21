@@ -10,12 +10,10 @@ import {
   MinLength,
 } from 'class-validator';
 import { Role } from '../entities/user.entity.js';
-
 export class LoginDto {
   @IsEmail() @MaxLength(254) email: string;
   @IsString() @MaxLength(128) password: string;
 }
-
 export class RegisterDto {
   @IsEmail() @MaxLength(254) email: string;
   @IsString() @MinLength(8) @MaxLength(128) password: string;
@@ -41,7 +39,6 @@ export class CreateStaffDto extends LoginDto {
 export class StatusDto {
   @IsBoolean() active: boolean;
 }
-
 export class ChangePasswordDto {
   @IsString() @MaxLength(128) currentPassword: string;
   @IsString() @MinLength(12) @MaxLength(128) newPassword: string;

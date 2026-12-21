@@ -4,9 +4,6 @@ import {
   Get,
   Header,
   HttpCode,
-  Param,
-  ParseUUIDPipe,
-  Patch,
   Post,
   Req,
   Res,
@@ -15,16 +12,13 @@ import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response, CookieOptions } from 'express';
 import { AuthService } from './auth.service.js';
-import { Public, Roles, readCookie, type AuthRequest } from './auth.guard.js';
-import { Role } from './entities/user.entity.js';
+import { Public, readCookie, type AuthRequest } from './auth.guard.js';
 import {
   LoginDto,
   RegisterDto,
   FirebaseLoginDto,
   OtpDto,
   ChangePasswordDto,
-  CreateStaffDto,
-  StatusDto,
 } from './dto/auth.dto.js';
 @Controller('auth')
 export class AuthController {
@@ -157,16 +151,5 @@ export class AuthController {
   ) {
     await this.auth.change(req.principal.id, input);
     this.clear(res);
-  }
-  @Roles(Role.Owner)
-  @Post('staff')
-  create(@Body() input: CreateStaffDto) {
-    return this.auth.create(input);
-  }
-  @Roles(Role.Owner)
-  @Patch('staff/:id')
-  @HttpCode(204)
-  status(@Param('id', ParseUUIDPipe) id: string, @Body() input: StatusDto) {
-    return this.auth.status(id, input.active);
   }
 }

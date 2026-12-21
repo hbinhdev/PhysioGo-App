@@ -1,4 +1,9 @@
-import { Entity, PrimaryGeneratedColumn, Column } from 'typeorm';
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  CreateDateColumn,
+} from 'typeorm';
 
 export enum Role {
   Owner = 'OWNER',
@@ -6,7 +11,17 @@ export enum Role {
   Technician = 'TECHNICIAN',
   Client = 'CLIENT',
   Expert = 'EXPERT',
+  Provider = 'PROVIDER',
+  Customer = 'CUSTOMER',
   Admin = 'ADMIN',
+}
+
+export enum UserStatus {
+  Active = 'ACTIVE',
+  Suspended = 'SUSPENDED',
+  Banned = 'BANNED',
+  Deactivated = 'DEACTIVATED',
+  Pending = 'PENDING_VERIFICATION',
 }
 
 @Entity('users')
@@ -17,6 +32,10 @@ export class User {
   passwordHash: string | null;
   @Column({ type: 'varchar' }) role: Role;
   @Column({ default: true }) active: boolean;
+  @Column({ type: 'varchar', default: UserStatus.Active }) status: UserStatus;
+  @Column({ type: 'timestamptz', nullable: true }) suspendedUntil: Date | null;
+  @CreateDateColumn({ type: 'timestamptz', nullable: true })
+  createdAt: Date | null;
   @Column({ name: 'firebase_uid', type: 'varchar', unique: true, nullable: true })
   firebaseUid: string | null;
   @Column({ name: 'auth_provider', type: 'varchar', default: 'LOCAL' })
@@ -36,3 +55,13 @@ export class User {
 }
 
 export type Principal = Pick<User, 'id' | 'email' | 'role'>;
+export function effectiveStatus(u: User) {
+  const status =
+    u.status ??
+    (u.active === false ? UserStatus.Deactivated : UserStatus.Active);
+  return status === UserStatus.Suspended &&
+    u.suspendedUntil &&
+    u.suspendedUntil <= new Date()
+    ? UserStatus.Active
+    : status;
+}

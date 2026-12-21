@@ -1,9 +1,7 @@
 import { createHmac, createHash } from 'node:crypto';
 import {
   ConflictException,
-  ForbiddenException,
   HttpException,
-  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -451,46 +449,7 @@ describe('AuthService', () => {
     });
   });
 
-  describe('create, status & change', () => {
-    it('create throws ConflictException on duplicate email (23505)', async () => {
-      const { service, userRepo } = createHarness();
-      const driverError = Object.assign(new Error('dup'), { code: '23505' });
-      userRepo.save.mockRejectedValue(
-        new QueryFailedError('INSERT', [], driverError),
-      );
-
-      await expect(
-        service.create({
-          email: 'dup@test.com',
-          password: 'very-strong-password',
-          role: Role.Technician,
-        }),
-      ).rejects.toBeInstanceOf(ConflictException);
-    });
-
-    it('status throws NotFoundException or ForbiddenException for Owner', async () => {
-      const { service, tx } = createHarness();
-      tx.findOneBy.mockResolvedValueOnce(null);
-      await expect(service.status('missing', false)).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
-
-      tx.findOneBy.mockResolvedValueOnce({ id: 'o-1', role: Role.Owner });
-      await expect(service.status('o-1', false)).rejects.toBeInstanceOf(
-        ForbiddenException,
-      );
-    });
-
-    it('status revokes OTPs and sessions when deactivating user', async () => {
-      const { service, tx } = createHarness();
-      tx.findOneBy.mockResolvedValue({ id: 't-1', role: Role.Technician });
-
-      await service.status('t-1', false);
-      expect(tx.update).toHaveBeenCalledWith(User, 't-1', { active: false });
-      expect(tx.delete).toHaveBeenCalledWith(LoginOtp, { userId: 't-1' });
-      expect(tx.delete).toHaveBeenCalledWith(Session, { userId: 't-1' });
-    });
-
+  describe('change', () => {
     it('change rejects Firebase-only user with null passwordHash', async () => {
       const { service, userRepo } = createHarness();
       userRepo.findOne.mockResolvedValue({ passwordHash: null });

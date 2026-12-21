@@ -1,12 +1,15 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createTransport, type Transporter } from 'nodemailer';
 
 @Injectable()
 export class OtpMailer {
+  private readonly logger = new Logger(OtpMailer.name);
   private readonly transport?: Transporter;
   private readonly from?: string;
+  private readonly isDev: boolean;
   constructor(config: ConfigService) {
+    this.isDev = config.get('NODE_ENV') === 'development';
     const user = config.get<string>('SMTP_MAIL');
     const pass = config.get<string>('SMTP_PASSWORD');
     if (!user || !pass) {
@@ -31,8 +34,15 @@ export class OtpMailer {
     });
   }
   async send(to: string, code: string) {
-    if (!this.transport || !this.from)
+    if (!this.transport || !this.from) {
+      if (this.isDev) {
+        this.logger.warn(
+          `[DEV OTP] ${to} -> ${code} (SMTP chưa cấu hình, chỉ dùng ở local development)`,
+        );
+        return;
+      }
       throw new ServiceUnavailableException('Email delivery unavailable');
+    }
     try {
       await this.transport.sendMail({
         from: { name: 'PHY', address: this.from },

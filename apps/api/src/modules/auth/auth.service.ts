@@ -3,23 +3,32 @@ import { OtpMailer } from './otp-mailer.js';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import {
-  Injectable,
+  ConflictException,
   HttpException,
+  Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 
-import { DataSource, LessThanOrEqual } from 'typeorm';
+import { DataSource, LessThanOrEqual, QueryFailedError } from 'typeorm';
 import { randomUUID, createHash } from 'node:crypto';
 import { hash, verify } from 'argon2';
 import {
+  Role,
   User,
   effectiveStatus,
   UserStatus,
   type Principal,
 } from './entities/user.entity.js';
 import { Session } from './entities/session.entity.js';
-import type { LoginDto, OtpDto, ChangePasswordDto } from './dto/auth.dto.js';
+import { FirebaseAuthService } from './firebase-auth.service.js';
+import type {
+  LoginDto,
+  RegisterDto,
+  FirebaseLoginDto,
+  OtpDto,
+  ChangePasswordDto,
+} from './dto/auth.dto.js';
 const digest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 const profile = ({ id, email, role }: User): Principal => ({ id, email, role });
@@ -32,6 +41,7 @@ export class AuthService {
     private jwt: JwtService,
     private mailer: OtpMailer,
     private config: ConfigService,
+    private firebaseAuth: FirebaseAuthService,
   ) {}
   private claims(token: string, kind: 'access' | 'refresh') {
     try {
@@ -75,26 +85,57 @@ export class AuthService {
     const users = this.db.getRepository(User);
     const user = await users.findOne({
       where: { email: input.email.toLowerCase() },
-      select: { id: true, passwordHash: true },
+      select: { id: true, passwordHash: true, role: true },
     });
     const valid = await verify(
       user?.passwordHash ?? (await this.dummy),
       input.password,
     );
     if (!valid || !user) throw new UnauthorizedException();
+
+    const requiresOtp =
+      user.role !== Role.Client && user.role !== Role.Expert;
+
+    if (!requiresOtp) {
+      const tokens = await this.db.transaction(async (tx) => {
+        const current = await tx.findOne(User, {
+          where: {
+            id: user.id,
+            active: true,
+            email: input.email.toLowerCase(),
+          },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!current || !user.passwordHash) throw new UnauthorizedException();
+        await tx.delete(Session, { expiresAt: LessThanOrEqual(new Date()) });
+        const s = tx.create(Session, {
+          id: randomUUID(),
+          userId: current.id,
+          expiresAt: new Date(Date.now() + 7 * 86400000),
+        });
+        const issued = this.issue(s, current);
+        await tx.insert(Session, s);
+        return issued;
+      });
+      return { requiresOtp: false as const, ...tokens };
+    }
+
     const code = randomInt(1000000).toString().padStart(6, '0');
     const challengeId = randomUUID();
     const email = await this.db.transaction(async (tx) => {
       const current = await tx.findOne(User, {
         where: {
           id: user.id,
-
-          passwordHash: user.passwordHash,
+          active: true,
           email: input.email.toLowerCase(),
         },
         lock: { mode: 'pessimistic_write' },
       });
-      if (!current || effectiveStatus(current) !== UserStatus.Active)
+      if (
+        !current ||
+        !user.passwordHash ||
+        effectiveStatus(current) !== UserStatus.Active
+      )
         throw new UnauthorizedException();
       const previous = await tx.findOneBy(LoginOtp, { userId: user.id });
       if (previous && Date.now() - previous.sentAt.getTime() < 60000)
@@ -120,6 +161,60 @@ export class AuthService {
         .update({ challengeId }, { mac: '', attempts: 5 });
       throw error;
     }
+    return {
+      requiresOtp: true as const,
+      challengeId,
+      expiresIn: 300,
+      resendAfter: 60,
+    };
+  }
+  async register(input: RegisterDto) {
+    const email = input.email.toLowerCase().trim();
+    const passwordHash = await hash(input.password);
+    const code = randomInt(1000000).toString().padStart(6, '0');
+    const challengeId = randomUUID();
+
+    try {
+      await this.db.transaction(async (tx) => {
+        const user = await tx.save(User, {
+          email,
+          passwordHash,
+          role: input.role ?? Role.Client,
+          active: true,
+          firebaseUid: null,
+          authProvider: 'LOCAL',
+        });
+        await tx.upsert(
+          LoginOtp,
+          {
+            userId: user.id,
+            challengeId,
+            mac: this.mac(challengeId, code),
+            attempts: 0,
+            sentAt: new Date(),
+          },
+          ['userId'],
+        );
+      });
+    } catch (e) {
+      if (
+        e instanceof QueryFailedError &&
+        Reflect.get(e.driverError, 'code') === '23505'
+      ) {
+        throw new ConflictException('Email is already registered');
+      }
+      throw e;
+    }
+
+    try {
+      await this.mailer.send(email, code);
+    } catch (error) {
+      await this.db
+        .getRepository(LoginOtp)
+        .update({ challengeId }, { mac: '', attempts: 5 });
+      throw error;
+    }
+
     return { challengeId, expiresIn: 300, resendAfter: 60 };
   }
   private mac(challengeId: string, code: string) {
@@ -129,6 +224,50 @@ export class AuthService {
     )
       .update('phy-login-otp:' + challengeId + ':' + code)
       .digest('hex');
+  }
+  async firebaseLogin(input: FirebaseLoginDto) {
+    const identity = await this.firebaseAuth.verifyIdToken(input.idToken);
+    const defaultRole = input.role ?? Role.Client;
+
+    return this.db.transaction(async (tx) => {
+      let isNewUser = false;
+      let user = await tx.findOne(User, {
+        where: [{ firebaseUid: identity.uid }, { email: identity.email }],
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!user) {
+        isNewUser = true;
+        user = await tx.save(User, {
+          email: identity.email,
+          role: defaultRole,
+          active: true,
+          passwordHash: null,
+          firebaseUid: identity.uid,
+          authProvider: identity.provider,
+        });
+      } else {
+        if (!user.active) throw new UnauthorizedException();
+        if (!user.firebaseUid) {
+          await tx.update(User, user.id, {
+            firebaseUid: identity.uid,
+            authProvider: identity.provider,
+          });
+          user.firebaseUid = identity.uid;
+          user.authProvider = identity.provider;
+        }
+      }
+
+      await tx.delete(Session, { expiresAt: LessThanOrEqual(new Date()) });
+      const s = tx.create(Session, {
+        id: randomUUID(),
+        userId: user.id,
+        expiresAt: new Date(Date.now() + 7 * 86400000),
+      });
+      const tokens = this.issue(s, user);
+      await tx.insert(Session, s);
+      return { ...tokens, isNewUser };
+    });
   }
   async verifyOtp({ challengeId, code }: OtpDto) {
     const result = await this.db.transaction(async (tx) => {
@@ -226,7 +365,7 @@ export class AuthService {
     const user = await this.db
       .getRepository(User)
       .findOne({ where: { id }, select: { passwordHash: true } });
-    if (!user || !(await verify(user.passwordHash, input.currentPassword)))
+    if (!user?.passwordHash || !(await verify(user.passwordHash, input.currentPassword)))
       throw new UnauthorizedException();
     const passwordHash = await hash(input.newPassword);
     await this.db.transaction(async (tx) => {

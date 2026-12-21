@@ -6,33 +6,42 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { hash } from 'argon2';
 import {
   DataSource,
   EntityManager,
   MoreThan,
   QueryFailedError,
-  type SelectQueryBuilder,
+  Repository,
   type ObjectLiteral,
+  type SelectQueryBuilder,
 } from 'typeorm';
-import { hash } from 'argon2';
+import type { UserProfileResponse } from '@app/shared';
+import { LoginOtp } from '../auth/entities/otp.entity.js';
+import { Session } from '../auth/entities/session.entity.js';
 import {
-  User,
   Role,
+  User,
   UserStatus,
   effectiveStatus,
 } from '../auth/entities/user.entity.js';
-import { Session } from '../auth/entities/session.entity.js';
-import { LoginOtp } from '../auth/entities/otp.entity.js';
-import { AuditLog } from './entities/audit-log.entity.js';
 import type {
-  PageDto,
-  UsersQuery,
   AuditQuery,
   CreateAdminDto,
+  PageDto,
+  UsersQuery,
 } from './dto/admin.dto.js';
+import type { CompleteProfileDto } from './dto/complete-profile.dto.js';
+import type { RegisterDeviceDto } from './dto/register-device.dto.js';
+import { AuditLog } from './entities/audit-log.entity.js';
+import { ExpertCredential } from './entities/expert-credential.entity.js';
+import { ExpertProfile } from './entities/expert-profile.entity.js';
+import { UserDevice } from './entities/user-device.entity.js';
 
 type Actor = { id: string; sessionId: string };
 type Operation = 'suspend' | 'ban' | 'reactivate' | 'revoke-sessions';
+
 function view(u: User) {
   const status = effectiveStatus(u);
   return {
@@ -44,6 +53,7 @@ function view(u: User) {
     suspendedUntil: status === UserStatus.Suspended ? u.suspendedUntil : null,
   };
 }
+
 async function page<T extends ObjectLiteral, R>(
   qb: SelectQueryBuilder<T>,
   q: PageDto,
@@ -64,10 +74,163 @@ async function page<T extends ObjectLiteral, R>(
     },
   };
 }
+
 const statusSql = `CASE WHEN u.status='SUSPENDED' AND u."suspendedUntil" <= now() THEN 'ACTIVE' ELSE u.status END`;
+
 @Injectable()
 export class UsersService {
-  constructor(private db: DataSource) {}
+  constructor(
+    private readonly db: DataSource,
+    @InjectRepository(UserDevice)
+    private readonly devicesRepo: Repository<UserDevice>,
+    @InjectRepository(User)
+    private readonly usersRepo: Repository<User>,
+    @InjectRepository(ExpertProfile)
+    private readonly expertProfilesRepo: Repository<ExpertProfile>,
+    @InjectRepository(ExpertCredential)
+    private readonly expertCredentialsRepo: Repository<ExpertCredential>,
+  ) {}
+
+  async registerDevice(userId: string, dto: RegisterDeviceDto) {
+    await this.devicesRepo.upsert(
+      {
+        userId,
+        fcmToken: dto.fcmToken,
+        deviceType: dto.deviceType,
+        lastActiveAt: new Date(),
+      },
+      ['fcmToken'],
+    );
+    return { ok: true, deviceType: dto.deviceType };
+  }
+
+  async getProfile(userId: string): Promise<UserProfileResponse> {
+    const user = await this.usersRepo.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User not found');
+
+    const expertProfile =
+      user.role === Role.Expert
+        ? await this.expertProfilesRepo.findOne({ where: { userId } })
+        : null;
+
+    const credentials = expertProfile
+      ? await this.expertCredentialsRepo.find({
+          where: { expertProfileId: expertProfile.id },
+          order: { createdAt: 'ASC' },
+        })
+      : [];
+
+    return this.formatProfile(user, expertProfile, credentials);
+  }
+
+  async completeProfile(
+    userId: string,
+    role: string,
+    dto: CompleteProfileDto,
+  ): Promise<UserProfileResponse> {
+    if (role === Role.Expert && !dto.expertProfile) {
+      throw new BadRequestException(
+        'Expert profile details are required for EXPERT accounts',
+      );
+    }
+    if (
+      role === Role.Client &&
+      (!dto.district || dto.district.trim().length < 2)
+    ) {
+      throw new BadRequestException('District is required for CLIENT accounts');
+    }
+
+    return this.db.transaction(async (tx) => {
+      const user = await tx.findOne(User, { where: { id: userId } });
+      if (!user) throw new NotFoundException('User not found');
+
+      user.fullName = dto.fullName.trim();
+      user.phone = dto.phone.trim();
+      user.gender = dto.gender;
+      user.district = dto.district?.trim() || null;
+      user.careGoals = dto.careGoals ?? [];
+      user.profileCompleted = true;
+      await tx.save(User, user);
+
+      let savedExpert: ExpertProfile | null = null;
+      let savedCreds: ExpertCredential[] = [];
+
+      if (role === Role.Expert && dto.expertProfile) {
+        const ep = dto.expertProfile;
+        await tx.upsert(
+          ExpertProfile,
+          {
+            userId,
+            specialtyTier: ep.specialtyTier,
+            yearsOfExperience: ep.yearsOfExperience,
+            serviceMode: ep.serviceMode,
+            idCardNumber: ep.idCardNumber.trim(),
+            idCardFrontKey: ep.idCardFrontKey.trim(),
+            idCardBackKey: ep.idCardBackKey.trim(),
+            bio: ep.bio?.trim() || null,
+            verificationStatus: 'PENDING',
+          },
+          ['userId'],
+        );
+
+        savedExpert = await tx.findOneOrFail(ExpertProfile, {
+          where: { userId },
+        });
+
+        await tx.delete(ExpertCredential, {
+          expertProfileId: savedExpert.id,
+        });
+
+        const toInsert = ep.credentials.map((cred) =>
+          tx.create(ExpertCredential, {
+            expertProfileId: savedExpert!.id,
+            title: cred.title.trim(),
+            fileKey: cred.fileKey?.trim() || null,
+          }),
+        );
+        savedCreds = await tx.save(ExpertCredential, toInsert);
+      }
+
+      return this.formatProfile(user, savedExpert, savedCreds);
+    });
+  }
+
+  private formatProfile(
+    user: User,
+    expertProfile: ExpertProfile | null,
+    credentials: ExpertCredential[],
+  ): UserProfileResponse {
+    return {
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      fullName: user.fullName ?? null,
+      phone: user.phone ?? null,
+      gender: user.gender ?? null,
+      district: user.district ?? null,
+      careGoals: Array.isArray(user.careGoals) ? user.careGoals : [],
+      profileCompleted: Boolean(user.profileCompleted),
+      expertProfile: expertProfile
+        ? {
+            id: expertProfile.id,
+            specialtyTier: expertProfile.specialtyTier,
+            yearsOfExperience: expertProfile.yearsOfExperience,
+            serviceMode: expertProfile.serviceMode,
+            idCardNumber: expertProfile.idCardNumber,
+            idCardFrontKey: expertProfile.idCardFrontKey,
+            idCardBackKey: expertProfile.idCardBackKey,
+            bio: expertProfile.bio ?? undefined,
+            verificationStatus: expertProfile.verificationStatus,
+            credentials: credentials.map((c) => ({
+              id: c.id,
+              title: c.title,
+              fileKey: c.fileKey ?? undefined,
+            })),
+          }
+        : null,
+    };
+  }
+
   list(q: UsersQuery, role = q.role) {
     const qb = this.db.getRepository(User).createQueryBuilder('u');
     if (role) qb.andWhere('u.role=:role', { role });
@@ -84,14 +247,17 @@ export class UsersService {
       view,
     );
   }
+
   private async find(id: string) {
     const user = await this.db.getRepository(User).findOneBy({ id });
     if (!user) throw new NotFoundException('USER_NOT_FOUND');
     return user;
   }
+
   async detail(id: string) {
     return { success: true, data: view(await this.find(id)) };
   }
+
   async sessions(id: string, q: PageDto) {
     await this.find(id);
     return page(
@@ -106,6 +272,7 @@ export class UsersService {
       (s) => s,
     );
   }
+
   logs(q: AuditQuery) {
     const qb = this.db.getRepository(AuditLog).createQueryBuilder('a');
     for (const field of ['action', 'targetId', 'actorId'] as const)
@@ -117,11 +284,13 @@ export class UsersService {
       (a) => a,
     );
   }
+
   async log(id: string) {
     const data = await this.db.getRepository(AuditLog).findOneBy({ id });
     if (!data) throw new NotFoundException('AUDIT_NOT_FOUND');
     return { success: true, data };
   }
+
   private async authorize(tx: EntityManager, actor: Actor) {
     // Serialize account mutations so concurrent admins cannot lock one another out.
     await tx.query('SELECT pg_advisory_xact_lock(1797400000)');
@@ -135,10 +304,12 @@ export class UsersService {
       throw new UnauthorizedException();
     return session;
   }
+
   private recent(s: Session) {
     if (!s.verifiedAt || Date.now() - s.verifiedAt.getTime() > 300000)
       throw new ForbiddenException('RECENT_OTP_REQUIRED');
   }
+
   async create(actor: Actor, dto: CreateAdminDto) {
     const passwordHash = await hash(dto.password);
     try {
@@ -170,6 +341,7 @@ export class UsersService {
       throw e;
     }
   }
+
   async mutate(
     actor: Actor,
     id: string,

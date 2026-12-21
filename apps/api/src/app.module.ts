@@ -1,7 +1,8 @@
 import { ProvidersModule } from './modules/providers/providers.module.js';
-import { UsersModule } from './modules/users/users.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { AuthGuard } from './modules/auth/auth.guard.js';
+import { UsersModule } from './modules/users/users.module.js';
+import { UploadsModule } from './modules/uploads/uploads.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
@@ -43,10 +44,25 @@ import { HealthController } from './health/health.controller.js';
         POSTGRES_PASSWORD: Joi.string().default('postgres'),
         POSTGRES_DB: Joi.string().default('app_db'),
         CORS_ORIGIN: Joi.string().default('http://localhost:3000'),
+        REDIS_HOST: Joi.string().default('localhost'),
+        REDIS_PORT: Joi.number().default(6379),
+        FIREBASE_PROJECT_ID: Joi.string().optional().allow(''),
+        FIREBASE_CLIENT_EMAIL: Joi.string().optional().allow(''),
+        FIREBASE_PRIVATE_KEY: Joi.string().optional().allow(''),
+        S3_ENDPOINT: Joi.string().optional().allow(''),
+        S3_REGION: Joi.string().default('auto'),
+        S3_ACCESS_KEY_ID: Joi.string().optional().allow(''),
+        S3_SECRET_ACCESS_KEY: Joi.string().optional().allow(''),
+        S3_PUBLIC_BUCKET: Joi.string().optional().allow(''),
+        S3_PRIVATE_BUCKET: Joi.string().optional().allow(''),
+        CLOUDINARY_CLOUD_NAME: Joi.string().optional().allow(''),
+        CLOUDINARY_API_KEY: Joi.string().optional().allow(''),
+        CLOUDINARY_API_SECRET: Joi.string().optional().allow(''),
       }),
     }),
     AuthModule,
     UsersModule,
+    UploadsModule,
     ProvidersModule,
     ThrottlerModule.forRoot([
       {

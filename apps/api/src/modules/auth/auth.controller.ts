@@ -13,7 +13,13 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request, Response, CookieOptions } from 'express';
 import { AuthService } from './auth.service.js';
 import { Public, readCookie, type AuthRequest } from './auth.guard.js';
-import { LoginDto, OtpDto, ChangePasswordDto } from './dto/auth.dto.js';
+import {
+  LoginDto,
+  RegisterDto,
+  FirebaseLoginDto,
+  OtpDto,
+  ChangePasswordDto,
+} from './dto/auth.dto.js';
 @Controller('auth')
 export class AuthController {
   private access: string;
@@ -47,7 +53,10 @@ export class AuthController {
       path: '/api/v1/auth',
       maxAge: t.remaining * 1000,
     });
-    return t.user;
+    return {
+      ...t.user,
+      accessToken: t.access,
+    };
   }
   private clear(res: Response) {
     res.clearCookie(this.access, this.options);
@@ -59,9 +68,41 @@ export class AuthController {
   @Public()
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('login')
-  @HttpCode(202)
-  login(@Body() body: LoginDto) {
-    return this.auth.login(body);
+  async login(
+    @Body() body: LoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.login(body);
+    if (!result.requiresOtp) {
+      res.status(200);
+      return {
+        requiresOtp: false,
+        ...this.write(res, result),
+      };
+    }
+    res.status(202);
+    return result;
+  }
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Post('register')
+  @HttpCode(201)
+  register(@Body() body: RegisterDto) {
+    return this.auth.register(body);
+  }
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('firebase')
+  @HttpCode(200)
+  async firebaseLogin(
+    @Body() body: FirebaseLoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.firebaseLogin(body);
+    return {
+      ...this.write(res, result),
+      isNewUser: result.isNewUser,
+    };
   }
   @Public()
   @Post('verify-otp')

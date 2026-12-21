@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "465680795263",
+    "project_id": "physiogo-5a076",
+    "storage_bucket": "physiogo-5a076.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:465680795263:android:eb85e1b901c3f17df3e14a",
+        "android_client_info": {
+          "package_name": "com.physiogo.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDeMDdAf4Sfqaro3PXGxjZV_WK2CKePvbk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

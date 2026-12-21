@@ -1,5 +1,6 @@
 import { LoginOtp } from './entities/otp.entity.js';
 import { OtpMailer } from './otp-mailer.js';
+import { FirebaseAuthService } from './firebase-auth.service.js';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
@@ -9,6 +10,7 @@ import { AuthService } from './auth.service.js';
 import { AuthGuard } from './auth.guard.js';
 import { User } from './entities/user.entity.js';
 import { Session } from './entities/session.entity.js';
+
 @Module({
   imports: [
     TypeOrmModule.forFeature([User, Session, LoginOtp]),
@@ -20,7 +22,7 @@ import { Session } from './entities/session.entity.js';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, AuthGuard, OtpMailer],
+  providers: [AuthService, AuthGuard, OtpMailer, FirebaseAuthService],
   exports: [AuthGuard],
 })
 export class AuthModule {}

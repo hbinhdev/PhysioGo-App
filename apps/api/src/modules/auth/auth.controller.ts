@@ -19,6 +19,8 @@ import { Public, Roles, readCookie, type AuthRequest } from './auth.guard.js';
 import { Role } from './entities/user.entity.js';
 import {
   LoginDto,
+  RegisterDto,
+  FirebaseLoginDto,
   OtpDto,
   ChangePasswordDto,
   CreateStaffDto,
@@ -57,7 +59,10 @@ export class AuthController {
       path: '/api/v1/auth',
       maxAge: t.remaining * 1000,
     });
-    return t.user;
+    return {
+      ...t.user,
+      accessToken: t.access,
+    };
   }
   private clear(res: Response) {
     res.clearCookie(this.access, this.options);
@@ -69,9 +74,41 @@ export class AuthController {
   @Public()
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('login')
-  @HttpCode(202)
-  login(@Body() body: LoginDto) {
-    return this.auth.login(body);
+  async login(
+    @Body() body: LoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.login(body);
+    if (!result.requiresOtp) {
+      res.status(200);
+      return {
+        requiresOtp: false,
+        ...this.write(res, result),
+      };
+    }
+    res.status(202);
+    return result;
+  }
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Post('register')
+  @HttpCode(201)
+  register(@Body() body: RegisterDto) {
+    return this.auth.register(body);
+  }
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('firebase')
+  @HttpCode(200)
+  async firebaseLogin(
+    @Body() body: FirebaseLoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.firebaseLogin(body);
+    return {
+      ...this.write(res, result),
+      isNewUser: result.isNewUser,
+    };
   }
   @Public()
   @Post('verify-otp')

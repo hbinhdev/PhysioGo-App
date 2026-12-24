@@ -5,6 +5,7 @@ import type { AuthUser } from '../services/authApi';
 import { COLORS, SPACING } from '../theme/tokens';
 import { AvailabilityScreen } from './AvailabilityScreen';
 import { ExpertDashboardScreen } from './ExpertDashboardScreen';
+import { ExpertServicesScreen } from './ExpertServicesScreen';
 import { HomeScreen } from './HomeScreen';
 import { ProfileScreen } from './ProfileScreen';
 
@@ -12,6 +13,7 @@ export type MainTab =
   | 'HOME'
   | 'EXPERTS'
   | 'EXPERT_HOME'
+  | 'SERVICES'
   | 'AVAILABILITY'
   | 'PROFILE';
 
@@ -61,6 +63,12 @@ const EXPERT_TABS: Array<{
     inactiveIcon: 'grid-outline',
   },
   {
+    key: 'SERVICES',
+    label: 'Dịch vụ',
+    activeIcon: 'pricetags',
+    inactiveIcon: 'pricetags-outline',
+  },
+  {
     key: 'AVAILABILITY',
     label: 'Lịch làm',
     activeIcon: 'calendar',
@@ -83,7 +91,9 @@ export function MainAppShell({
   const isExpert =
     authUser?.role === 'EXPERT' || authUser?.role === 'PROVIDER';
   const defaultTab: MainTab = isExpert
-    ? initialTab === 'AVAILABILITY' || initialTab === 'PROFILE'
+    ? initialTab === 'SERVICES' ||
+      initialTab === 'AVAILABILITY' ||
+      initialTab === 'PROFILE'
       ? initialTab
       : 'EXPERT_HOME'
     : initialTab === 'EXPERTS' || initialTab === 'PROFILE'
@@ -97,18 +107,22 @@ export function MainAppShell({
     <View style={styles.root}>
       <View style={styles.body}>
         {isExpert && authUser ? (
-          activeTab === 'AVAILABILITY' ? (
+          activeTab === 'SERVICES' ? (
+            <ExpertServicesScreen authUser={authUser} />
+          ) : activeTab === 'AVAILABILITY' ? (
             <AvailabilityScreen authUser={authUser} />
           ) : activeTab === 'PROFILE' ? (
             <ProfileScreen
               authUser={authUser}
               onOpenAvailability={() => setActiveTab('AVAILABILITY')}
+              onOpenServices={() => setActiveTab('SERVICES')}
               onLogout={onLogout}
             />
           ) : (
             <ExpertDashboardScreen
               authUser={authUser}
               onOpenAvailability={() => setActiveTab('AVAILABILITY')}
+              onOpenServices={() => setActiveTab('SERVICES')}
               onOpenProfile={() => setActiveTab('PROFILE')}
             />
           )

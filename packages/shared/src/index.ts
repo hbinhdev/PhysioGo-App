@@ -105,3 +105,38 @@ export interface ExpertAvailabilityConfig {
 
 export type UpdateAvailabilityRequest = ExpertAvailabilityConfig;
 
+export interface ExpertServicePackage {
+  id: string;
+  userId: string;
+  name: string;
+  description: string | null;
+  specialtyTier: SpecialtyTier;
+  durationMinutes: number;
+  clinicPriceVnd: number | null;
+  homePriceVnd: number | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExpertServiceCatalogResponse {
+  verificationStatus: VerificationStatus | null;
+  approvedSpecialtyTier: SpecialtyTier | null;
+  acceptsHome: boolean;
+  acceptsClinic: boolean;
+  items: ExpertServicePackage[];
+}
+
+export interface CreateServicePackageRequest {
+  name: string;
+  description?: string;
+  specialtyTier?: SpecialtyTier;
+  durationMinutes: number;
+  clinicPriceVnd?: number | null;
+  homePriceVnd?: number | null;
+  isActive?: boolean;
+}
+
+export type UpdateServicePackageRequest = Partial<CreateServicePackageRequest>;
+
+

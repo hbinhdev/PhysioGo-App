@@ -21,12 +21,14 @@ import { COLORS, RADII, SPACING } from '../theme/tokens';
 interface ExpertDashboardScreenProps {
   authUser: AuthUser;
   onOpenAvailability: () => void;
+  onOpenServices: () => void;
   onOpenProfile: () => void;
 }
 
 export function ExpertDashboardScreen({
   authUser,
   onOpenAvailability,
+  onOpenServices,
   onOpenProfile,
 }: ExpertDashboardScreenProps) {
   const [loading, setLoading] = useState(true);
@@ -272,6 +274,23 @@ export function ExpertDashboardScreen({
               />
               <Text style={styles.primaryOutlineText}>
                 Cấu hình lịch làm & bán kính
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={onOpenServices}
+              style={({ pressed }) => [
+                styles.primaryOutlineBtn,
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              <Ionicons
+                name="pricetags-outline"
+                size={17}
+                color={COLORS.primaryDark}
+              />
+              <Text style={styles.primaryOutlineText}>
+                Quản lý gói dịch vụ cá nhân
               </Text>
             </Pressable>
           </View>

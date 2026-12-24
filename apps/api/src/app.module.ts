@@ -1,4 +1,5 @@
 import { ProvidersModule } from './modules/providers/providers.module.js';
+import { ServicesModule } from './modules/services/services.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { AuthGuard } from './modules/auth/auth.guard.js';
 import { UsersModule } from './modules/users/users.module.js';
@@ -64,6 +65,7 @@ import { HealthController } from './health/health.controller.js';
     UsersModule,
     UploadsModule,
     ProvidersModule,
+    ServicesModule,
     ThrottlerModule.forRoot([
       {
         ttl: 60000,

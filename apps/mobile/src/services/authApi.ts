@@ -100,7 +100,7 @@ async function requestJson<T>(
   path: string,
   body: unknown,
   accessToken?: string,
-  method: 'POST' | 'PATCH' | 'PUT' = 'POST'
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'POST'
 ): Promise<T> {
   const controller = new AbortController();
   let didTimeout = false;
@@ -121,7 +121,7 @@ async function requestJson<T>(
       },
       credentials: 'omit',
       signal: controller.signal,
-      body: JSON.stringify(body),
+      body: method === 'DELETE' ? undefined : JSON.stringify(body),
     });
   } catch (err) {
     if (didTimeout || (err instanceof Error && err.name === 'AbortError')) {
@@ -490,3 +490,87 @@ export function registerDeviceToken(
     accessToken
   );
 }
+
+export type SpecialtyTier = 'STRETCHING' | 'PHYSIOTHERAPY';
+export type VerificationStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface ExpertServicePackage {
+  id: string;
+  userId: string;
+  name: string;
+  description: string | null;
+  specialtyTier: SpecialtyTier;
+  durationMinutes: number;
+  clinicPriceVnd: number | null;
+  homePriceVnd: number | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExpertServiceCatalogResponse {
+  verificationStatus: VerificationStatus | null;
+  approvedSpecialtyTier: SpecialtyTier | null;
+  acceptsHome: boolean;
+  acceptsClinic: boolean;
+  items: ExpertServicePackage[];
+}
+
+export interface CreateServicePackageRequest {
+  name: string;
+  description?: string;
+  specialtyTier?: SpecialtyTier;
+  durationMinutes: number;
+  clinicPriceVnd?: number | null;
+  homePriceVnd?: number | null;
+  isActive?: boolean;
+}
+
+export type UpdateServicePackageRequest = Partial<CreateServicePackageRequest>;
+
+export function getMyServiceCatalog(
+  accessToken?: string
+): Promise<ExpertServiceCatalogResponse> {
+  return requestJsonGet<ExpertServiceCatalogResponse>(
+    '/expert-services/me',
+    accessToken
+  );
+}
+
+export function createServicePackage(
+  payload: CreateServicePackageRequest,
+  accessToken?: string
+): Promise<ExpertServicePackage> {
+  return requestJson<ExpertServicePackage>(
+    '/expert-services',
+    payload,
+    accessToken,
+    'POST'
+  );
+}
+
+export function updateServicePackage(
+  packageId: string,
+  payload: UpdateServicePackageRequest,
+  accessToken?: string
+): Promise<ExpertServicePackage> {
+  return requestJson<ExpertServicePackage>(
+    `/expert-services/${packageId}`,
+    payload,
+    accessToken,
+    'PATCH'
+  );
+}
+
+export function deleteServicePackage(
+  packageId: string,
+  accessToken?: string
+): Promise<{ deleted: boolean; id: string }> {
+  return requestJson<{ deleted: boolean; id: string }>(
+    `/expert-services/${packageId}`,
+    {},
+    accessToken,
+    'DELETE'
+  );
+}
+

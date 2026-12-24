@@ -47,6 +47,21 @@ export class ExpertProfile {
   })
   verificationStatus: VerificationStatus;
 
+  @Column({ name: 'accepts_home', type: 'boolean', default: true })
+  acceptsHome: boolean;
+
+  @Column({ name: 'accepts_clinic', type: 'boolean', default: true })
+  acceptsClinic: boolean;
+
+  @Column({ name: 'max_radius_km', type: 'integer', default: 10 })
+  maxRadiusKm: number;
+
+  @Column({ name: 'extra_km_fee_vnd', type: 'integer', default: 15000 })
+  extraKmFeeVnd: number;
+
+  @Column({ name: 'buffer_minutes', type: 'integer', default: 15 })
+  bufferMinutes: number;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

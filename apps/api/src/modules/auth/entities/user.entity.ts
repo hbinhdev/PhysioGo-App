@@ -46,6 +46,8 @@ export class User {
   phone: string | null;
   @Column({ type: 'varchar', nullable: true })
   gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+  @Column({ name: 'avatar_url', type: 'varchar', nullable: true })
+  avatarUrl: string | null;
   @Column({ type: 'varchar', nullable: true })
   district: string | null;
   @Column({ name: 'care_goals', type: 'jsonb', default: () => "'[]'" })

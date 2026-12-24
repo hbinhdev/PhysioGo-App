@@ -53,6 +53,7 @@ export interface CompleteProfileRequest {
   fullName: string;
   phone: string;
   gender: Gender;
+  avatarUrl?: string;
   district?: string;
   careGoals?: string[];
   expertProfile?: ExpertProfileInput;
@@ -65,15 +66,42 @@ export interface UserProfileResponse {
   fullName: string | null;
   phone: string | null;
   gender: Gender | null;
+  avatarUrl: string | null;
   district: string | null;
   careGoals: string[];
   profileCompleted: boolean;
   expertProfile:
     | (Omit<ExpertProfileInput, 'credentials'> & {
         id: string;
+        idCardFrontUrl?: string | null;
+        idCardBackUrl?: string | null;
         verificationStatus: VerificationStatus;
-        credentials: Array<ExpertCredentialInput & { id: string }>;
+        credentials: Array<
+          ExpertCredentialInput & { id: string; fileUrl?: string | null }
+        >;
       })
     | null;
 }
+
+export interface WeeklyScheduleSlot {
+  /** 0 = Sunday, 1 = Monday ... 6 = Saturday */
+  dayOfWeek: number;
+  enabled: boolean;
+  /** 24h format HH:mm, e.g. "08:00" */
+  startTime: string;
+  /** 24h format HH:mm, e.g. "17:30" */
+  endTime: string;
+  serviceMode: ServiceMode;
+}
+
+export interface ExpertAvailabilityConfig {
+  acceptsHome: boolean;
+  acceptsClinic: boolean;
+  maxRadiusKm: number;
+  extraKmFeeVnd: number;
+  bufferMinutes: number;
+  weeklySlots: WeeklyScheduleSlot[];
+}
+
+export type UpdateAvailabilityRequest = ExpertAvailabilityConfig;
 

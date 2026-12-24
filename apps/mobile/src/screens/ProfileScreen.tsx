@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -12,6 +13,8 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import {
   CARE_GOALS,
   POPULAR_DISTRICTS,
@@ -20,9 +23,12 @@ import {
 } from '../constants/profileOptions';
 import {
   ApiError,
+  changePassword,
   completeUserProfile,
   getUserProfile,
+  uploadDocumentFile,
   type AuthUser,
+  type PickedUploadFile,
   type UserProfileData,
 } from '../services/authApi';
 import { COLORS, RADII, SPACING, TYPOGRAPHY } from '../theme/tokens';
@@ -33,6 +39,7 @@ type ServiceMode = 'HOME' | 'CLINIC' | 'BOTH';
 interface ProfileScreenProps {
   authUser: AuthUser;
   onBack?: () => void;
+  onOpenAvailability?: () => void;
   onLogout: () => void;
 }
 
@@ -63,6 +70,7 @@ const VERIFICATION_BADGE: Record<
 export function ProfileScreen({
   authUser,
   onBack,
+  onOpenAvailability,
   onLogout,
 }: ProfileScreenProps) {
   const [loading, setLoading] = useState(true);
@@ -78,10 +86,34 @@ export function ProfileScreen({
   const [hasOtherGoal, setHasOtherGoal] = useState(false);
   const [customGoal, setCustomGoal] = useState('');
 
+  // Avatar
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [avatarFile, setAvatarFile] = useState<PickedUploadFile | null>(null);
+
   // Expert editable fields
   const [yearsOfExperience, setYearsOfExperience] = useState('0');
   const [serviceMode, setServiceMode] = useState<ServiceMode>('BOTH');
   const [bio, setBio] = useState('');
+  const [idFrontFile, setIdFrontFile] = useState<PickedUploadFile | null>(null);
+  const [idBackFile, setIdBackFile] = useState<PickedUploadFile | null>(null);
+  const [editableCreds, setEditableCreds] = useState<
+    Array<{
+      id?: string;
+      title: string;
+      fileKey?: string;
+      fileUrl?: string | null;
+      file?: PickedUploadFile;
+    }>
+  >([]);
+
+  // Change password section
+  const [showPasswordCard, setShowPasswordCard] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
 
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +124,8 @@ export function ProfileScreen({
     setFullName(data.fullName ?? '');
     setPhone(data.phone ?? '');
     setGender(data.gender ?? 'MALE');
+    setAvatarUrl(data.avatarUrl ?? null);
+    setAvatarFile(null);
     setDistrict(data.district ?? '');
 
     const goals = Array.isArray(data.careGoals) ? data.careGoals : [];
@@ -110,6 +144,16 @@ export function ProfileScreen({
       setYearsOfExperience(String(data.expertProfile.yearsOfExperience ?? 0));
       setServiceMode(data.expertProfile.serviceMode);
       setBio(data.expertProfile.bio ?? '');
+      setIdFrontFile(null);
+      setIdBackFile(null);
+      setEditableCreds(
+        data.expertProfile.credentials.map((c) => ({
+          id: c.id,
+          title: c.title,
+          fileKey: c.fileKey,
+          fileUrl: c.fileUrl,
+        }))
+      );
     }
   }, []);
 
@@ -148,6 +192,115 @@ export function ProfileScreen({
     );
   };
 
+  const pickImageFile = async (
+    fallbackPrefix: string
+  ): Promise<PickedUploadFile | null> => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      setError('Vui lòng cấp quyền truy cập thư viện ảnh.');
+      return null;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: fallbackPrefix === 'avatar',
+      aspect: fallbackPrefix === 'avatar' ? [1, 1] : undefined,
+      quality: 0.85,
+    });
+    if (result.canceled || !result.assets?.[0]) return null;
+    const asset = result.assets[0];
+    const mimeType: 'image/jpeg' | 'image/png' =
+      asset.mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
+    return {
+      uri: asset.uri,
+      name:
+        asset.fileName ||
+        `${fallbackPrefix}.${mimeType === 'image/png' ? 'png' : 'jpg'}`,
+      mimeType,
+      size: asset.fileSize ?? 250_000,
+    };
+  };
+
+  const handlePickAvatar = async () => {
+    const picked = await pickImageFile('avatar');
+    if (picked) {
+      setAvatarFile(picked);
+      setAvatarUrl(picked.uri);
+    }
+  };
+
+  const handlePickCccd = async (side: 'front' | 'back') => {
+    const picked = await pickImageFile(`cccd_${side}`);
+    if (!picked) return;
+    if (side === 'front') setIdFrontFile(picked);
+    else setIdBackFile(picked);
+  };
+
+  const handleAddCredential = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/jpeg', 'image/png'],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      const mimeType: 'image/jpeg' | 'image/png' | 'application/pdf' =
+        asset.mimeType === 'application/pdf'
+          ? 'application/pdf'
+          : asset.mimeType === 'image/png'
+            ? 'image/png'
+            : 'image/jpeg';
+      const picked: PickedUploadFile = {
+        uri: asset.uri,
+        name: asset.name || `credential_${editableCreds.length + 1}.pdf`,
+        mimeType,
+        size: asset.size ?? 300_000,
+      };
+      setEditableCreds((prev) => [
+        ...prev,
+        { title: picked.name, file: picked },
+      ]);
+    } catch {
+      setError('Không thể mở trình chọn tệp bằng cấp.');
+    }
+  };
+
+  const handleChangePassword = async () => {
+    setPasswordError(null);
+    setPasswordSuccess(null);
+
+    if (!currentPassword) {
+      setPasswordError('Vui lòng nhập mật khẩu hiện tại.');
+      return;
+    }
+    if (newPassword.length < 12) {
+      setPasswordError('Mật khẩu mới cần ít nhất 12 ký tự.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Xác nhận mật khẩu mới chưa khớp.');
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      await changePassword(currentPassword, newPassword, authUser.accessToken);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordSuccess('Đã đổi mật khẩu thành công.');
+    } catch (err) {
+      setPasswordError(
+        err instanceof ApiError
+          ? err.status === 401
+            ? 'Mật khẩu hiện tại không đúng.'
+            : err.message
+          : 'Không thể đổi mật khẩu lúc này.'
+      );
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
   const handleSave = async () => {
     setError(null);
     setSuccessMsg(null);
@@ -168,9 +321,15 @@ export function ProfileScreen({
       return;
     }
 
-    if (role === 'EXPERT' && !profile?.expertProfile) {
-      setError('Chưa có hồ sơ chuyên gia để cập nhật.');
-      return;
+    if (role === 'EXPERT') {
+      if (!profile?.expertProfile) {
+        setError('Chưa có hồ sơ chuyên gia để cập nhật.');
+        return;
+      }
+      if (editableCreds.length === 0) {
+        setError('Cần giữ ít nhất 1 bằng cấp / chứng chỉ chuyên môn.');
+        return;
+      }
     }
 
     setSaving(true);
@@ -180,40 +339,82 @@ export function ProfileScreen({
         ...(hasOtherGoal && customGoal.trim() ? [customGoal.trim()] : []),
       ];
 
+      let nextAvatarUrl = avatarUrl ?? undefined;
+      if (avatarFile) {
+        nextAvatarUrl = await uploadDocumentFile(
+          'avatar',
+          avatarFile,
+          authUser.accessToken
+        );
+      }
+
+      let expertPayload:
+        | {
+            specialtyTier: 'STRETCHING' | 'PHYSIOTHERAPY';
+            yearsOfExperience: number;
+            serviceMode: ServiceMode;
+            idCardNumber: string;
+            idCardFrontKey: string;
+            idCardBackKey: string;
+            bio?: string;
+            credentials: Array<{ title: string; fileKey?: string }>;
+          }
+        | undefined;
+
+      if (role === 'EXPERT' && profile?.expertProfile) {
+        const [idCardFrontKey, idCardBackKey, ...credKeys] = await Promise.all([
+          idFrontFile
+            ? uploadDocumentFile(
+                'id_card_front',
+                idFrontFile,
+                authUser.accessToken
+              )
+            : Promise.resolve(profile.expertProfile.idCardFrontKey),
+          idBackFile
+            ? uploadDocumentFile(
+                'id_card_back',
+                idBackFile,
+                authUser.accessToken
+              )
+            : Promise.resolve(profile.expertProfile.idCardBackKey),
+          ...editableCreds.map((c) =>
+            c.file
+              ? uploadDocumentFile('credential', c.file, authUser.accessToken)
+              : Promise.resolve(c.fileKey)
+          ),
+        ]);
+
+        expertPayload = {
+          specialtyTier: profile.expertProfile.specialtyTier,
+          yearsOfExperience: Math.max(
+            0,
+            Number.parseInt(yearsOfExperience, 10) || 0
+          ),
+          serviceMode,
+          idCardNumber: profile.expertProfile.idCardNumber,
+          idCardFrontKey,
+          idCardBackKey,
+          bio: bio.trim() || undefined,
+          credentials: editableCreds.map((c, idx) => ({
+            title: c.title,
+            fileKey: credKeys[idx],
+          })),
+        };
+      }
+
       const updated = await completeUserProfile(
         {
           fullName: fullName.trim(),
           phone: normalizedPhone,
           gender,
+          ...(nextAvatarUrl ? { avatarUrl: nextAvatarUrl } : {}),
           ...(role === 'CLIENT'
             ? {
                 district: district.trim(),
                 careGoals: mergedGoals,
               }
             : {}),
-          ...(role === 'EXPERT' && profile?.expertProfile
-            ? {
-                expertProfile: {
-                  specialtyTier: profile.expertProfile.specialtyTier,
-                  yearsOfExperience: Math.max(
-                    0,
-                    Number.parseInt(yearsOfExperience, 10) || 0
-                  ),
-                  serviceMode,
-                  idCardNumber: profile.expertProfile.idCardNumber,
-                  idCardFrontKey: profile.expertProfile.idCardFrontKey,
-                  idCardBackKey: profile.expertProfile.idCardBackKey,
-                  bio: bio.trim() || undefined,
-                  credentials:
-                    profile.expertProfile.credentials.length > 0
-                      ? profile.expertProfile.credentials.map((c) => ({
-                          title: c.title,
-                          fileKey: c.fileKey,
-                        }))
-                      : [{ title: 'Hồ sơ chuyên môn' }],
-                },
-              }
-            : {}),
+          ...(expertPayload ? { expertProfile: expertPayload } : {}),
         },
         authUser.accessToken
       );
@@ -264,14 +465,7 @@ export function ProfileScreen({
 
         <Text style={styles.topTitle}>Hồ sơ cá nhân</Text>
 
-        <TouchableOpacity
-          onPress={onLogout}
-          style={styles.logoutPill}
-          accessibilityLabel="Đăng xuất"
-        >
-          <Ionicons name="log-out-outline" size={16} color={COLORS.danger} />
-          <Text style={styles.logoutText}>Thoát</Text>
-        </TouchableOpacity>
+        <View style={styles.iconSpacer} />
       </View>
 
       {loading ? (
@@ -285,64 +479,128 @@ export function ProfileScreen({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Identity Card */}
+          {/* Clean Identity Block */}
           <View style={styles.profileCard}>
-            <View style={styles.avatarCircle}>
-              <Text style={styles.avatarText}>{initials || 'PG'}</Text>
-            </View>
-            <View style={styles.profileMeta}>
-              <Text style={styles.profileName} numberOfLines={1}>
-                {displayName}
-              </Text>
-              <Text style={styles.profileEmail} numberOfLines={1}>
-                {authUser.email}
-              </Text>
-              <View style={styles.roleBadge}>
-                <Text style={styles.roleBadgeText}>
+            <View style={styles.profileTopRow}>
+              <TouchableOpacity
+                onPress={handlePickAvatar}
+                style={styles.avatarWrap}
+                accessibilityLabel="Đổi ảnh đại diện"
+              >
+                {avatarUrl ? (
+                  <Image source={{ uri: avatarUrl }} style={styles.avatarImg} />
+                ) : (
+                  <View style={styles.avatarCircle}>
+                    <Text style={styles.avatarText}>{initials || 'PG'}</Text>
+                  </View>
+                )}
+                <View style={styles.avatarCamBadge}>
+                  <Ionicons name="camera" size={11} color={COLORS.surface} />
+                </View>
+              </TouchableOpacity>
+
+              <View style={styles.profileMeta}>
+                <Text style={styles.profileName} numberOfLines={1}>
+                  {displayName}
+                </Text>
+                <Text style={styles.profileEmail} numberOfLines={1}>
+                  {authUser.email}
+                </Text>
+                <Text style={styles.profileSubMeta}>
                   {isExpert ? 'Chuyên gia phục hồi' : 'Khách hàng'}
+                  {badge ? ` · ${badge.label}` : ''}
                 </Text>
               </View>
             </View>
+
+            <View style={styles.statsStrip}>
+              {isExpert ? (
+                <>
+                  <View style={styles.statItem}>
+                    <Text style={styles.statValue}>
+                      {yearsOfExperience || '0'} năm
+                    </Text>
+                    <Text style={styles.statLabel}>Kinh nghiệm</Text>
+                  </View>
+                  <View style={styles.statDivider} />
+                  <View style={styles.statItem}>
+                    <Text style={styles.statValue}>{editableCreds.length}</Text>
+                    <Text style={styles.statLabel}>Bằng cấp</Text>
+                  </View>
+                  <View style={styles.statDivider} />
+                  <View style={styles.statItem}>
+                    <Text style={styles.statValue}>
+                      {profile?.expertProfile?.verificationStatus === 'APPROVED'
+                        ? 'Đã duyệt'
+                        : profile?.expertProfile?.verificationStatus ===
+                            'REJECTED'
+                          ? 'Cần sửa'
+                          : 'Chờ duyệt'}
+                    </Text>
+                    <Text style={styles.statLabel}>Trạng thái</Text>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <View style={styles.statItem}>
+                    <Text style={styles.statValue} numberOfLines={1}>
+                      {district.trim() ? district.split(',')[0] : 'Chưa chọn'}
+                    </Text>
+                    <Text style={styles.statLabel}>Khu vực</Text>
+                  </View>
+                  <View style={styles.statDivider} />
+                  <View style={styles.statItem}>
+                    <Text style={styles.statValue}>
+                      {selectedGoals.length +
+                        (hasOtherGoal && customGoal.trim() ? 1 : 0)}{' '}
+                      mục
+                    </Text>
+                    <Text style={styles.statLabel}>Nhu cầu</Text>
+                  </View>
+                </>
+              )}
+            </View>
           </View>
 
-          {badge && (
-            <View
-              style={[
-                styles.statusBanner,
-                { backgroundColor: badge.bg, borderColor: badge.border },
+          {isExpert && onOpenAvailability && (
+            <Pressable
+              onPress={onOpenAvailability}
+              style={({ pressed }) => [
+                styles.availabilityShortcut,
+                pressed && { opacity: 0.7 },
               ]}
             >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.availabilityTitle}>
+                  Lịch làm việc & Bán kính Tại nhà
+                </Text>
+                <Text style={styles.availabilitySub}>
+                  Khung giờ theo thứ, bán kính km, phí vượt km & thời gian đệm
+                </Text>
+              </View>
               <Ionicons
-                name="shield-checkmark-outline"
-                size={16}
-                color={badge.text}
+                name="chevron-forward"
+                size={18}
+                color={COLORS.textMuted}
               />
-              <Text style={[styles.statusBannerText, { color: badge.text }]}>
-                {badge.label}
-              </Text>
-            </View>
+            </Pressable>
           )}
 
           {successMsg && (
             <View style={styles.successBanner}>
-              <Ionicons
-                name="checkmark-circle"
-                size={17}
-                color={COLORS.success}
-              />
               <Text style={styles.successBannerText}>{successMsg}</Text>
             </View>
           )}
 
           {error && (
             <View style={styles.errorBanner}>
-              <Ionicons name="alert-circle" size={17} color={COLORS.danger} />
               <Text style={styles.errorBannerText}>{error}</Text>
             </View>
           )}
 
-          {/* Form Fields */}
-          <View style={styles.formSection}>
+          {/* Card 1: Personal Info */}
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>Thông tin cá nhân</Text>
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>Họ và tên</Text>
               <TextInput
@@ -411,7 +669,11 @@ export function ProfileScreen({
             </View>
 
             {!isExpert ? (
-              <>
+              <View style={styles.sectionCardInner}>
+                <View style={styles.sectionDivider} />
+                <Text style={styles.sectionTitle}>
+                  Khu vực & Nhu cầu chăm sóc
+                </Text>
                 <View style={styles.fieldGroup}>
                   <Text style={styles.label}>Quận / Huyện sinh sống</Text>
                   <View
@@ -548,10 +810,14 @@ export function ProfileScreen({
                     />
                   )}
                 </View>
-              </>
+              </View>
             ) : (
               profile?.expertProfile && (
-                <>
+                <View style={styles.sectionCardInner}>
+                  <View style={styles.sectionDivider} />
+                  <Text style={styles.sectionTitle}>
+                    Chuyên môn & Hồ sơ xác thực
+                  </Text>
                   <View style={styles.fieldGroup}>
                     <Text style={styles.label}>Lĩnh vực chuyên môn</Text>
                     <View style={styles.readOnlyBox}>
@@ -631,26 +897,229 @@ export function ProfileScreen({
                   </View>
 
                   <View style={styles.fieldGroup}>
-                    <Text style={styles.label}>
-                      Bằng cấp / Chứng chỉ đã nộp ({profile.expertProfile.credentials.length})
-                    </Text>
-                    {profile.expertProfile.credentials.map((cred) => (
-                      <View key={cred.id} style={styles.certRow}>
-                        <Ionicons
-                          name="document-text-outline"
-                          size={16}
-                          color={COLORS.primary}
-                        />
-                        <Text style={styles.certTitle} numberOfLines={1}>
-                          {cred.title}
-                        </Text>
-                      </View>
-                    ))}
+                    <Text style={styles.label}>Ảnh CCCD</Text>
+                    <View style={styles.cccdRow}>
+                      {(
+                        [
+                          {
+                            side: 'front' as const,
+                            title: 'Mặt trước',
+                            uri:
+                              idFrontFile?.uri ??
+                              profile.expertProfile.idCardFrontUrl ??
+                              null,
+                            picked: idFrontFile,
+                          },
+                          {
+                            side: 'back' as const,
+                            title: 'Mặt sau',
+                            uri:
+                              idBackFile?.uri ??
+                              profile.expertProfile.idCardBackUrl ??
+                              null,
+                            picked: idBackFile,
+                          },
+                        ] as const
+                      ).map((item) => (
+                        <Pressable
+                          key={item.side}
+                          onPress={() => handlePickCccd(item.side)}
+                          style={[
+                            styles.cccdCard,
+                            item.picked && styles.cccdBtnPending,
+                          ]}
+                        >
+                          {item.uri ? (
+                            <Image
+                              source={{ uri: item.uri }}
+                              style={styles.cccdPreview}
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <View style={styles.cccdPlaceholder}>
+                              <Ionicons
+                                name="camera-outline"
+                                size={22}
+                                color={COLORS.textMuted}
+                              />
+                            </View>
+                          )}
+                          <View style={styles.cccdFooter}>
+                            <Text style={styles.cccdBtnText} numberOfLines={1}>
+                              {item.picked
+                                ? item.picked.name
+                                : item.uri
+                                  ? `${item.title} · Đổi ảnh`
+                                  : `Chọn ${item.title.toLowerCase()}`}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      ))}
+                    </View>
                   </View>
-                </>
+
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.label}>
+                      Bằng cấp / Chứng chỉ ({editableCreds.length})
+                    </Text>
+                    <Pressable
+                      onPress={handleAddCredential}
+                      style={styles.addCertBtn}
+                    >
+                      <Ionicons
+                        name="add-circle-outline"
+                        size={17}
+                        color={COLORS.primary}
+                      />
+                      <Text style={styles.addCertText}>
+                        Bổ sung bằng cấp / chứng chỉ (PDF, ảnh)
+                      </Text>
+                    </Pressable>
+                    {editableCreds.map((cred, idx) => {
+                      const previewUri = cred.file?.uri ?? cred.fileUrl ?? null;
+                      const isPdf =
+                        cred.file?.mimeType === 'application/pdf' ||
+                        cred.title.toLowerCase().endsWith('.pdf');
+                      return (
+                        <View
+                          key={`${cred.id ?? cred.title}-${idx}`}
+                          style={styles.certRow}
+                        >
+                          {previewUri && !isPdf ? (
+                            <Image
+                              source={{ uri: previewUri }}
+                              style={styles.certThumb}
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <View style={styles.certIconBox}>
+                              <Ionicons
+                                name="document-text-outline"
+                                size={18}
+                                color={COLORS.primary}
+                              />
+                            </View>
+                          )}
+                          <Text style={styles.certTitle} numberOfLines={1}>
+                            {cred.title}
+                          </Text>
+                          <TouchableOpacity
+                            onPress={() =>
+                              setEditableCreds((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                          >
+                            <Ionicons
+                              name="close-circle"
+                              size={18}
+                              color={COLORS.textPlaceholder}
+                            />
+                          </TouchableOpacity>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
               )
             )}
           </View>
+
+          {/* Security & Account Actions */}
+          <View style={styles.securityCard}>
+            <Pressable
+              onPress={() => {
+                setShowPasswordCard((prev) => !prev);
+                setPasswordError(null);
+                setPasswordSuccess(null);
+              }}
+              style={styles.securityHeader}
+            >
+              <Text style={styles.securityTitle}>Đổi mật khẩu</Text>
+              <Ionicons
+                name={showPasswordCard ? 'chevron-up' : 'chevron-down'}
+                size={18}
+                color={COLORS.textMuted}
+              />
+            </Pressable>
+
+            {showPasswordCard && (
+              <View style={styles.securityBody}>
+                {passwordSuccess && (
+                  <View style={styles.successBanner}>
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={16}
+                      color={COLORS.success}
+                    />
+                    <Text style={styles.successBannerText}>
+                      {passwordSuccess}
+                    </Text>
+                  </View>
+                )}
+                {passwordError && (
+                  <View style={styles.errorBanner}>
+                    <Ionicons
+                      name="alert-circle"
+                      size={16}
+                      color={COLORS.danger}
+                    />
+                    <Text style={styles.errorBannerText}>{passwordError}</Text>
+                  </View>
+                )}
+                <TextInput
+                  style={styles.input}
+                  placeholder="Mật khẩu hiện tại"
+                  placeholderTextColor={COLORS.textPlaceholder}
+                  secureTextEntry
+                  value={currentPassword}
+                  onChangeText={setCurrentPassword}
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Mật khẩu mới (tối thiểu 12 ký tự)"
+                  placeholderTextColor={COLORS.textPlaceholder}
+                  secureTextEntry
+                  value={newPassword}
+                  onChangeText={setNewPassword}
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Xác nhận mật khẩu mới"
+                  placeholderTextColor={COLORS.textPlaceholder}
+                  secureTextEntry
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                />
+                <Pressable
+                  onPress={handleChangePassword}
+                  disabled={changingPassword}
+                  style={[
+                    styles.changePwdBtn,
+                    changingPassword && styles.primaryBtnDisabled,
+                  ]}
+                >
+                  {changingPassword ? (
+                    <ActivityIndicator color={COLORS.primary} size="small" />
+                  ) : (
+                    <Text style={styles.changePwdBtnText}>
+                      Cập nhật mật khẩu
+                    </Text>
+                  )}
+                </Pressable>
+              </View>
+            )}
+          </View>
+
+          <Pressable
+            onPress={onLogout}
+            style={({ pressed }) => [
+              styles.logoutBtn,
+              pressed && { opacity: 0.8 },
+            ]}
+          >
+            <Text style={styles.logoutBtnText}>Đăng xuất</Text>
+          </Pressable>
         </ScrollView>
       )}
 
@@ -687,7 +1156,7 @@ export function ProfileScreen({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: COLORS.surface,
+    backgroundColor: '#F8FAFC',
   },
   topBar: {
     flexDirection: 'row',
@@ -696,6 +1165,7 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 56 : 40,
     paddingHorizontal: SPACING.xl,
     paddingBottom: SPACING.md,
+    backgroundColor: COLORS.surface,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.surfaceTrack,
   },
@@ -713,23 +1183,9 @@ const styles = StyleSheet.create({
     height: 38,
   },
   topTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
     color: COLORS.textPrimary,
-  },
-  logoutPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: RADII.pill,
-    backgroundColor: '#FEF2F2',
-  },
-  logoutText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: COLORS.danger,
   },
   centerBox: {
     flex: 1,
@@ -748,19 +1204,22 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
   },
   profileCard: {
+    padding: SPACING.md + 2,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: SPACING.md,
+  },
+  profileTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.md,
-    padding: SPACING.lg,
-    borderRadius: RADII.lg,
-    backgroundColor: COLORS.surfaceMuted,
-    borderWidth: 1,
-    borderColor: COLORS.border,
   },
   avatarCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     backgroundColor: COLORS.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -772,7 +1231,7 @@ const styles = StyleSheet.create({
   },
   profileMeta: {
     flex: 1,
-    gap: 3,
+    gap: 2,
   },
   profileName: {
     fontSize: 17,
@@ -783,18 +1242,72 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textMuted,
   },
-  roleBadge: {
-    alignSelf: 'flex-start',
-    marginTop: 2,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.primarySoft,
-  },
-  roleBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '700',
+  profileSubMeta: {
+    fontSize: 12.5,
+    fontWeight: '600',
     color: COLORS.primaryDark,
+    marginTop: 2,
+  },
+  statsStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingTop: SPACING.md,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.surfaceTrack,
+  },
+  statItem: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  statValue: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  statLabel: {
+    fontSize: 11.5,
+    color: COLORS.textMuted,
+  },
+  statDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: COLORS.surfaceTrack,
+  },
+  sectionCard: {
+    borderRadius: RADII.lg,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.lg,
+    gap: SPACING.md,
+  },
+  sectionCardInner: {
+    gap: SPACING.md,
+    marginTop: 4,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  sectionIconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    backgroundColor: COLORS.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  sectionDivider: {
+    height: 1,
+    backgroundColor: COLORS.surfaceTrack,
+    marginVertical: 4,
   },
   statusBanner: {
     flexDirection: 'row',
@@ -995,6 +1508,22 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontWeight: '500',
   },
+  certThumb: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    backgroundColor: COLORS.surfaceTrack,
+  },
+  certIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   bottomBar: {
     paddingHorizontal: SPACING.xl,
     paddingTop: SPACING.md,
@@ -1020,6 +1549,156 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: {
     fontSize: 15.5,
+    fontWeight: '700',
+    color: COLORS.surface,
+  },
+  availabilityShortcut: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    padding: SPACING.md + 2,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  availabilityTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  availabilitySub: {
+    fontSize: 12.5,
+    color: COLORS.textMuted,
+  },
+  avatarWrap: {
+    position: 'relative',
+    width: 58,
+    height: 58,
+  },
+  avatarImg: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+  },
+  avatarCamBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: COLORS.primaryDark,
+    borderWidth: 2,
+    borderColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cccdRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  cccdCard: {
+    flex: 1,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceMuted,
+    overflow: 'hidden',
+  },
+  cccdPreview: {
+    width: '100%',
+    height: 96,
+    backgroundColor: COLORS.surfaceTrack,
+  },
+  cccdPlaceholder: {
+    width: '100%',
+    height: 96,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.surfaceMuted,
+  },
+  cccdFooter: {
+    paddingVertical: 8,
+    paddingHorizontal: SPACING.sm,
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.surfaceTrack,
+  },
+  cccdBtnPending: {
+    borderColor: COLORS.primaryBorder,
+  },
+  cccdBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  addCertBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.primarySoft,
+  },
+  addCertText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  securityCard: {
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    padding: SPACING.md + 2,
+  },
+  securityHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  securityLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  securityTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  securityBody: {
+    marginTop: SPACING.md,
+    gap: SPACING.sm + 2,
+  },
+  changePwdBtn: {
+    height: 46,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  changePwdBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  logoutBtn: {
+    height: 48,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoutBtnText: {
+    fontSize: 15,
     fontWeight: '700',
     color: COLORS.surface,
   },

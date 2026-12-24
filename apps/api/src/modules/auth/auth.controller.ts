@@ -18,6 +18,7 @@ import {
   RegisterDto,
   FirebaseLoginDto,
   OtpDto,
+  ResendOtpDto,
   ChangePasswordDto,
 } from './dto/auth.dto.js';
 @Controller('auth')
@@ -113,6 +114,13 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     return this.write(res, await this.auth.verifyOtp(body));
+  }
+  @Public()
+  @Post('resend-otp')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  resendOtp(@Body() body: ResendOtpDto) {
+    return this.auth.resendOtp(body);
   }
   @Public()
   @Post('refresh')

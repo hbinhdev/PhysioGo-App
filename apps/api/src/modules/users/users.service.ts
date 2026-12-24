@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -17,7 +18,11 @@ import {
   type ObjectLiteral,
   type SelectQueryBuilder,
 } from 'typeorm';
-import type { UserProfileResponse } from '@app/shared';
+import type {
+  ExpertAvailabilityConfig,
+  UserProfileResponse,
+  WeeklyScheduleSlot,
+} from '@app/shared';
 import { LoginOtp } from '../auth/entities/otp.entity.js';
 import { Session } from '../auth/entities/session.entity.js';
 import {
@@ -26,15 +31,18 @@ import {
   UserStatus,
   effectiveStatus,
 } from '../auth/entities/user.entity.js';
+import { UploadsService } from '../uploads/uploads.service.js';
 import type {
   AuditQuery,
   CreateAdminDto,
   PageDto,
   UsersQuery,
 } from './dto/admin.dto.js';
+import type { UpdateAvailabilityDto } from './dto/availability.dto.js';
 import type { CompleteProfileDto } from './dto/complete-profile.dto.js';
 import type { RegisterDeviceDto } from './dto/register-device.dto.js';
 import { AuditLog } from './entities/audit-log.entity.js';
+import { ExpertAvailability } from './entities/expert-availability.entity.js';
 import { ExpertCredential } from './entities/expert-credential.entity.js';
 import { ExpertProfile } from './entities/expert-profile.entity.js';
 import { UserDevice } from './entities/user-device.entity.js';
@@ -77,6 +85,16 @@ async function page<T extends ObjectLiteral, R>(
 
 const statusSql = `CASE WHEN u.status='SUSPENDED' AND u."suspendedUntil" <= now() THEN 'ACTIVE' ELSE u.status END`;
 
+const DEFAULT_WEEKLY_SLOTS: WeeklyScheduleSlot[] = [1, 2, 3, 4, 5, 6, 0].map(
+  (dayOfWeek) => ({
+    dayOfWeek,
+    enabled: dayOfWeek !== 0,
+    startTime: '08:00',
+    endTime: '17:30',
+    serviceMode: 'BOTH',
+  }),
+);
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -89,6 +107,8 @@ export class UsersService {
     private readonly expertProfilesRepo: Repository<ExpertProfile>,
     @InjectRepository(ExpertCredential)
     private readonly expertCredentialsRepo: Repository<ExpertCredential>,
+    @Optional()
+    private readonly uploadsService?: UploadsService,
   ) {}
 
   async registerDevice(userId: string, dto: RegisterDeviceDto) {
@@ -147,6 +167,9 @@ export class UsersService {
       user.fullName = dto.fullName.trim();
       user.phone = dto.phone.trim();
       user.gender = dto.gender;
+      if (dto.avatarUrl !== undefined) {
+        user.avatarUrl = dto.avatarUrl.trim() || null;
+      }
       user.district = dto.district?.trim() || null;
       user.careGoals = dto.careGoals ?? [];
       user.profileCompleted = true;
@@ -207,6 +230,7 @@ export class UsersService {
       fullName: user.fullName ?? null,
       phone: user.phone ?? null,
       gender: user.gender ?? null,
+      avatarUrl: user.avatarUrl ?? null,
       district: user.district ?? null,
       careGoals: Array.isArray(user.careGoals) ? user.careGoals : [],
       profileCompleted: Boolean(user.profileCompleted),
@@ -219,16 +243,145 @@ export class UsersService {
             idCardNumber: expertProfile.idCardNumber,
             idCardFrontKey: expertProfile.idCardFrontKey,
             idCardBackKey: expertProfile.idCardBackKey,
+            idCardFrontUrl:
+              this.uploadsService?.getSignedReadUrl(
+                expertProfile.idCardFrontKey,
+              ) ?? null,
+            idCardBackUrl:
+              this.uploadsService?.getSignedReadUrl(
+                expertProfile.idCardBackKey,
+              ) ?? null,
             bio: expertProfile.bio ?? undefined,
             verificationStatus: expertProfile.verificationStatus,
             credentials: credentials.map((c) => ({
               id: c.id,
               title: c.title,
               fileKey: c.fileKey ?? undefined,
+              fileUrl: c.fileKey
+                ? (this.uploadsService?.getSignedReadUrl(c.fileKey) ?? null)
+                : null,
             })),
           }
         : null,
     };
+  }
+
+  private assertExpertRole(role: string) {
+    if (role !== Role.Expert && role !== Role.Provider) {
+      throw new ForbiddenException(
+        'Only expert accounts can configure availability',
+      );
+    }
+  }
+
+  async getAvailability(
+    userId: string,
+    role: string,
+  ): Promise<ExpertAvailabilityConfig> {
+    this.assertExpertRole(role);
+
+    const [profile, rows] = await Promise.all([
+      this.expertProfilesRepo.findOne({ where: { userId } }),
+      this.db.getRepository(ExpertAvailability).find({
+        where: { userId },
+        order: { dayOfWeek: 'ASC' },
+      }),
+    ]);
+
+    const byDay = new Map(rows.map((r) => [r.dayOfWeek, r]));
+    const weeklySlots = DEFAULT_WEEKLY_SLOTS.map((fallback) => {
+      const existing = byDay.get(fallback.dayOfWeek);
+      if (!existing) return { ...fallback };
+      return {
+        dayOfWeek: existing.dayOfWeek,
+        enabled: existing.enabled,
+        startTime: existing.startTime,
+        endTime: existing.endTime,
+        serviceMode: existing.serviceMode,
+      };
+    });
+
+    return {
+      acceptsHome: profile?.acceptsHome ?? true,
+      acceptsClinic: profile?.acceptsClinic ?? true,
+      maxRadiusKm: profile?.maxRadiusKm ?? 10,
+      extraKmFeeVnd: profile?.extraKmFeeVnd ?? 15000,
+      bufferMinutes: profile?.bufferMinutes ?? 15,
+      weeklySlots,
+    };
+  }
+
+  async updateAvailability(
+    userId: string,
+    role: string,
+    dto: UpdateAvailabilityDto,
+  ): Promise<ExpertAvailabilityConfig> {
+    this.assertExpertRole(role);
+
+    if (!dto.acceptsHome && !dto.acceptsClinic) {
+      throw new BadRequestException(
+        'Phải bật ít nhất một hình thức nhận khách (Tại nhà hoặc Tại phòng).',
+      );
+    }
+
+    const seenDays = new Set<number>();
+    for (const slot of dto.weeklySlots) {
+      if (seenDays.has(slot.dayOfWeek)) {
+        throw new BadRequestException('Trùng lặp thứ trong lịch làm việc.');
+      }
+      seenDays.add(slot.dayOfWeek);
+      if (slot.enabled && slot.startTime >= slot.endTime) {
+        throw new BadRequestException(
+          'Giờ kết thúc phải lớn hơn giờ bắt đầu.',
+        );
+      }
+    }
+
+    const derivedMode =
+      dto.acceptsHome && dto.acceptsClinic
+        ? 'BOTH'
+        : dto.acceptsHome
+          ? 'HOME'
+          : 'CLINIC';
+
+    await this.db.transaction(async (tx) => {
+      const profile = await tx.findOne(ExpertProfile, { where: { userId } });
+      if (!profile) {
+        throw new BadRequestException(
+          'Vui lòng hoàn tất hồ sơ chuyên gia trước khi cấu hình lịch.',
+        );
+      }
+
+      await tx.update(
+        ExpertProfile,
+        { userId },
+        {
+          acceptsHome: dto.acceptsHome,
+          acceptsClinic: dto.acceptsClinic,
+          maxRadiusKm: dto.maxRadiusKm,
+          extraKmFeeVnd: dto.extraKmFeeVnd,
+          bufferMinutes: dto.bufferMinutes,
+          serviceMode: derivedMode,
+        },
+      );
+
+      for (const slot of dto.weeklySlots) {
+        await tx.upsert(
+          ExpertAvailability,
+          {
+            userId,
+            dayOfWeek: slot.dayOfWeek,
+            enabled: slot.enabled,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            serviceMode: slot.serviceMode,
+          },
+          ['userId', 'dayOfWeek'],
+        );
+      }
+    });
+
+    return this.getAvailability(userId, role);
   }
 
   list(q: UsersQuery, role = q.role) {

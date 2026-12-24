@@ -1,12 +1,35 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 
 const DEFAULT_API_BASE =
   Platform.OS === 'android'
     ? 'http://10.0.2.2:8000/api/v1'
     : 'http://localhost:8000/api/v1';
 
-export const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '') || DEFAULT_API_BASE;
+function resolveApiBaseUrl(): string {
+  const configured =
+    process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '') || DEFAULT_API_BASE;
+
+  if (__DEV__ && Platform.OS === 'android') {
+    const isLoopback =
+      configured.includes('://localhost:') ||
+      configured.includes('://127.0.0.1:');
+    if (isLoopback) {
+      const scriptUrl = String(
+        (NativeModules as { SourceCode?: { scriptURL?: string } })?.SourceCode
+          ?.scriptURL ?? ''
+      );
+      const match = scriptUrl.match(/^https?:\/\/([^:/]+)/);
+      const metroHost = match?.[1];
+      if (metroHost && metroHost !== 'localhost' && metroHost !== '127.0.0.1') {
+        return configured.replace(/:\/\/(localhost|127\.0\.0\.1):/, `://${metroHost}:`);
+      }
+    }
+  }
+
+  return configured;
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -77,7 +100,7 @@ async function requestJson<T>(
   path: string,
   body: unknown,
   accessToken?: string,
-  method: 'POST' | 'PATCH' = 'POST'
+  method: 'POST' | 'PATCH' | 'PUT' = 'POST'
 ): Promise<T> {
   const controller = new AbortController();
   let didTimeout = false;
@@ -125,6 +148,12 @@ async function requestJson<T>(
   }
 
   if (!res.ok) {
+    if (res.status === 429) {
+      throw new ApiError(
+        429,
+        'Bạn thao tác quá nhanh. Vui lòng đợi 1 phút rồi thử lại.'
+      );
+    }
     const serverMsg =
       typeof data?.message === 'string'
         ? data.message
@@ -166,6 +195,14 @@ export function verifyLoginOtp(
   return requestJson<AuthUser>('/auth/verify-otp', {
     challengeId,
     code,
+  });
+}
+
+export function resendOtpCode(
+  challengeId: string
+): Promise<LoginChallengeResponse> {
+  return requestJson<LoginChallengeResponse>('/auth/resend-otp', {
+    challengeId,
   });
 }
 
@@ -223,6 +260,7 @@ export interface CompleteProfilePayload {
   fullName: string;
   phone: string;
   gender: 'MALE' | 'FEMALE' | 'OTHER';
+  avatarUrl?: string;
   district?: string;
   careGoals?: string[];
   expertProfile?: {
@@ -232,6 +270,8 @@ export interface CompleteProfilePayload {
     idCardNumber: string;
     idCardFrontKey: string;
     idCardBackKey: string;
+    idCardFrontUrl?: string | null;
+    idCardBackUrl?: string | null;
     bio?: string;
     credentials: Array<{ title: string; fileKey?: string }>;
   };
@@ -244,6 +284,7 @@ export interface UserProfileData {
   fullName: string | null;
   phone: string | null;
   gender: 'MALE' | 'FEMALE' | 'OTHER' | null;
+  avatarUrl: string | null;
   district: string | null;
   careGoals: string[];
   profileCompleted: boolean;
@@ -255,9 +296,16 @@ export interface UserProfileData {
     idCardNumber: string;
     idCardFrontKey: string;
     idCardBackKey: string;
+    idCardFrontUrl?: string | null;
+    idCardBackUrl?: string | null;
     bio?: string;
     verificationStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
-    credentials: Array<{ id: string; title: string; fileKey?: string }>;
+    credentials: Array<{
+      id: string;
+      title: string;
+      fileKey?: string;
+      fileUrl?: string | null;
+    }>;
   } | null;
 }
 
@@ -265,6 +313,19 @@ export function getUserProfile(
   accessToken?: string
 ): Promise<UserProfileData> {
   return requestJsonGet<UserProfileData>('/users/profile', accessToken);
+}
+
+export function changePassword(
+  currentPassword: string,
+  newPassword: string,
+  accessToken?: string
+): Promise<void> {
+  return requestJson<void>(
+    '/auth/password',
+    { currentPassword, newPassword },
+    accessToken,
+    'POST'
+  );
 }
 
 export function completeUserProfile(
@@ -277,6 +338,52 @@ export function completeUserProfile(
     accessToken,
     'PATCH'
   );
+}
+
+function uploadFormDataWithXhr(
+  url: string,
+  formData: FormData
+): Promise<{ public_id?: string; secure_url?: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.timeout = 30_000;
+    xhr.onload = () => {
+      type CloudinaryUploadBody = {
+        public_id?: string;
+        secure_url?: string;
+        error?: { message?: string };
+      };
+      let parsed: CloudinaryUploadBody | null = null;
+      try {
+        parsed = xhr.responseText
+          ? (JSON.parse(xhr.responseText) as CloudinaryUploadBody)
+          : null;
+      } catch {
+        parsed = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(parsed ?? {});
+      } else {
+        reject(
+          new ApiError(
+            xhr.status || 500,
+            parsed?.error?.message ||
+              `Tải tệp lên Cloudinary thất bại (${xhr.status}).`
+          )
+        );
+      }
+    };
+    xhr.onerror = () => {
+      reject(
+        new ApiError(0, 'Không thể kết nối tới Cloudinary để tải tệp lên.')
+      );
+    };
+    xhr.ontimeout = () => {
+      reject(new ApiError(408, 'Tải tệp lên Cloudinary quá thời gian chờ.'));
+    };
+    xhr.send(formData);
+  });
 }
 
 export async function uploadDocumentFile(
@@ -311,20 +418,11 @@ export async function uploadDocumentFile(
       type: file.mimeType,
     } as unknown as Blob);
 
-    const uploadRes = await fetch(presigned.uploadUrl, {
-      method: 'POST',
-      body: formData,
-    });
-    if (!uploadRes.ok) {
-      throw new ApiError(
-        uploadRes.status,
-        `Tải tệp lên Cloudinary thất bại (${uploadRes.status}).`
-      );
+    const uploaded = await uploadFormDataWithXhr(presigned.uploadUrl, formData);
+    if (category === 'avatar' && uploaded.secure_url) {
+      return uploaded.secure_url;
     }
-    const uploaded = (await uploadRes.json().catch(() => null)) as
-      | { public_id?: string }
-      | null;
-    return uploaded?.public_id || presigned.key;
+    return uploaded.public_id || presigned.key;
   }
 
   const localRes = await fetch(file.uri);
@@ -341,6 +439,44 @@ export async function uploadDocumentFile(
     );
   }
   return presigned.key;
+}
+
+export interface WeeklyScheduleSlot {
+  dayOfWeek: number;
+  enabled: boolean;
+  startTime: string;
+  endTime: string;
+  serviceMode: 'HOME' | 'CLINIC' | 'BOTH';
+}
+
+export interface ExpertAvailabilityConfig {
+  acceptsHome: boolean;
+  acceptsClinic: boolean;
+  maxRadiusKm: number;
+  extraKmFeeVnd: number;
+  bufferMinutes: number;
+  weeklySlots: WeeklyScheduleSlot[];
+}
+
+export function getExpertAvailability(
+  accessToken?: string
+): Promise<ExpertAvailabilityConfig> {
+  return requestJsonGet<ExpertAvailabilityConfig>(
+    '/users/availability',
+    accessToken
+  );
+}
+
+export function updateExpertAvailability(
+  payload: ExpertAvailabilityConfig,
+  accessToken?: string
+): Promise<ExpertAvailabilityConfig> {
+  return requestJson<ExpertAvailabilityConfig>(
+    '/users/availability',
+    payload,
+    accessToken,
+    'PUT'
+  );
 }
 
 export function registerDeviceToken(

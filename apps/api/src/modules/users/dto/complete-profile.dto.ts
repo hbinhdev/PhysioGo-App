@@ -92,6 +92,11 @@ export class CompleteProfileDto implements CompleteProfileRequest {
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
+  avatarUrl?: string;
+
+  @IsOptional()
+  @IsString()
   @MinLength(2)
   @MaxLength(120)
   district?: string;

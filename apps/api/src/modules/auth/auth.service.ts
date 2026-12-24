@@ -27,6 +27,7 @@ import type {
   RegisterDto,
   FirebaseLoginDto,
   OtpDto,
+  ResendOtpDto,
   ChangePasswordDto,
 } from './dto/auth.dto.js';
 const digest = (value: string) =>
@@ -216,6 +217,51 @@ export class AuthService {
     }
 
     return { challengeId, expiresIn: 300, resendAfter: 60 };
+  }
+  async resendOtp({ challengeId }: ResendOtpDto) {
+    const code = randomInt(1000000).toString().padStart(6, '0');
+    const nextChallengeId = randomUUID();
+
+    const email = await this.db.transaction(async (tx) => {
+      const otp = await tx.findOne(LoginOtp, {
+        where: { challengeId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!otp) throw new UnauthorizedException();
+
+      const user = await tx.findOne(User, {
+        where: { id: otp.userId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!user || effectiveStatus(user) !== UserStatus.Active)
+        throw new UnauthorizedException();
+
+      if (Date.now() - otp.sentAt.getTime() < 60000)
+        throw new HttpException('Wait before requesting another code', 429);
+
+      await tx.update(
+        LoginOtp,
+        { userId: user.id },
+        {
+          challengeId: nextChallengeId,
+          mac: this.mac(nextChallengeId, code),
+          attempts: 0,
+          sentAt: new Date(),
+        },
+      );
+      return user.email;
+    });
+
+    try {
+      await this.mailer.send(email, code);
+    } catch (error) {
+      await this.db
+        .getRepository(LoginOtp)
+        .update({ challengeId: nextChallengeId }, { mac: '', attempts: 5 });
+      throw error;
+    }
+
+    return { challengeId: nextChallengeId, expiresIn: 300, resendAfter: 60 };
   }
   private mac(challengeId: string, code: string) {
     return createHmac(

@@ -1,7 +1,12 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { DataSource, Repository } from 'typeorm';
 import { Role, User } from '../auth/entities/user.entity.js';
+import { ExpertAvailability } from './entities/expert-availability.entity.js';
 import { ExpertCredential } from './entities/expert-credential.entity.js';
 import { ExpertProfile } from './entities/expert-profile.entity.js';
 import { DeviceType, UserDevice } from './entities/user-device.entity.js';
@@ -12,6 +17,7 @@ function createUsersService(overrides?: {
   usersFindOne?: ReturnType<typeof vi.fn>;
   expertFindOne?: ReturnType<typeof vi.fn>;
   credsFind?: ReturnType<typeof vi.fn>;
+  availFind?: ReturnType<typeof vi.fn>;
   tx?: Record<string, unknown>;
 }) {
   const devicesRepo = {
@@ -26,7 +32,13 @@ function createUsersService(overrides?: {
   const expertCredentialsRepo = {
     find: overrides?.credsFind ?? vi.fn().mockResolvedValue([]),
   } as unknown as Repository<ExpertCredential>;
+  const availRepo = {
+    find: overrides?.availFind ?? vi.fn().mockResolvedValue([]),
+  };
   const db = {
+    getRepository: vi.fn((entity) =>
+      entity === ExpertAvailability ? availRepo : {},
+    ),
     transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
       cb(overrides?.tx ?? {}),
     ),
@@ -225,5 +237,142 @@ describe('UsersService', () => {
     await expect(service.getProfile('missing-id')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('rejects non-expert access on getAvailability', async () => {
+    const service = createUsersService();
+    await expect(
+      service.getAvailability('u-client-1', Role.Client),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('returns default 7-day schedule and radius defaults when expert has no rows', async () => {
+    const service = createUsersService({
+      expertFindOne: vi.fn().mockResolvedValue(null),
+      availFind: vi.fn().mockResolvedValue([]),
+    });
+    const config = await service.getAvailability('u-exp-1', Role.Expert);
+    expect(config.acceptsHome).toBe(true);
+    expect(config.acceptsClinic).toBe(true);
+    expect(config.maxRadiusKm).toBe(10);
+    expect(config.extraKmFeeVnd).toBe(15000);
+    expect(config.bufferMinutes).toBe(15);
+    expect(config.weeklySlots).toHaveLength(7);
+    expect(config.weeklySlots.find((s) => s.dayOfWeek === 0)?.enabled).toBe(
+      false,
+    );
+  });
+
+  it('rejects updateAvailability when both acceptsHome and acceptsClinic are false', async () => {
+    const service = createUsersService();
+    await expect(
+      service.updateAvailability('u-exp-1', Role.Expert, {
+        acceptsHome: false,
+        acceptsClinic: false,
+        maxRadiusKm: 10,
+        extraKmFeeVnd: 15000,
+        bufferMinutes: 15,
+        weeklySlots: [
+          {
+            dayOfWeek: 1,
+            enabled: true,
+            startTime: '08:00',
+            endTime: '17:00',
+            serviceMode: 'HOME',
+          },
+        ],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects updateAvailability when enabled slot has endTime <= startTime', async () => {
+    const service = createUsersService();
+    await expect(
+      service.updateAvailability('u-exp-1', Role.Expert, {
+        acceptsHome: true,
+        acceptsClinic: false,
+        maxRadiusKm: 10,
+        extraKmFeeVnd: 15000,
+        bufferMinutes: 15,
+        weeklySlots: [
+          {
+            dayOfWeek: 1,
+            enabled: true,
+            startTime: '17:00',
+            endTime: '08:00',
+            serviceMode: 'HOME',
+          },
+        ],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('updates expert radius settings and upserts weekly slots', async () => {
+    const update = vi.fn().mockResolvedValue({});
+    const upsert = vi.fn().mockResolvedValue({});
+    const service = createUsersService({
+      expertFindOne: vi.fn().mockResolvedValue({
+        acceptsHome: true,
+        acceptsClinic: false,
+        maxRadiusKm: 15,
+        extraKmFeeVnd: 20000,
+        bufferMinutes: 30,
+      }),
+      availFind: vi.fn().mockResolvedValue([
+        {
+          dayOfWeek: 1,
+          enabled: true,
+          startTime: '09:00',
+          endTime: '18:00',
+          serviceMode: 'HOME',
+        },
+      ]),
+      tx: {
+        findOne: vi.fn().mockResolvedValue({ id: 'ep-1', userId: 'u-exp-1' }),
+        update,
+        upsert,
+      },
+    });
+
+    const res = await service.updateAvailability('u-exp-1', Role.Expert, {
+      acceptsHome: true,
+      acceptsClinic: false,
+      maxRadiusKm: 15,
+      extraKmFeeVnd: 20000,
+      bufferMinutes: 30,
+      weeklySlots: [
+        {
+          dayOfWeek: 1,
+          enabled: true,
+          startTime: '09:00',
+          endTime: '18:00',
+          serviceMode: 'HOME',
+        },
+      ],
+    });
+
+    expect(update).toHaveBeenCalledWith(
+      ExpertProfile,
+      { userId: 'u-exp-1' },
+      expect.objectContaining({
+        acceptsHome: true,
+        acceptsClinic: false,
+        maxRadiusKm: 15,
+        extraKmFeeVnd: 20000,
+        bufferMinutes: 30,
+        serviceMode: 'HOME',
+      }),
+    );
+    expect(upsert).toHaveBeenCalledWith(
+      ExpertAvailability,
+      expect.objectContaining({
+        userId: 'u-exp-1',
+        dayOfWeek: 1,
+        startTime: '09:00',
+        endTime: '18:00',
+      }),
+      ['userId', 'dayOfWeek'],
+    );
+    expect(res.maxRadiusKm).toBe(15);
   });
 });

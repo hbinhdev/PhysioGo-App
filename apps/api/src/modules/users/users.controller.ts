@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
 } from '@nestjs/common';
@@ -21,6 +22,7 @@ import {
   SuspendDto,
   UsersQuery,
 } from './dto/admin.dto.js';
+import { UpdateAvailabilityDto } from './dto/availability.dto.js';
 import { CompleteProfileDto } from './dto/complete-profile.dto.js';
 import { RegisterDeviceDto } from './dto/register-device.dto.js';
 import { UsersService } from './users.service.js';
@@ -62,6 +64,29 @@ export class UsersController {
     @Body() body: RegisterDeviceDto,
   ) {
     return this.usersService.registerDevice(req.principal.id, body);
+  }
+
+  @Get('availability')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  getAvailability(@Req() req: AuthRequest) {
+    return this.usersService.getAvailability(
+      req.principal.id,
+      req.principal.role,
+    );
+  }
+
+  @Put('availability')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  updateAvailability(
+    @Req() req: AuthRequest,
+    @Body() body: UpdateAvailabilityDto,
+  ) {
+    return this.usersService.updateAvailability(
+      req.principal.id,
+      req.principal.role,
+      body,
+    );
   }
 }
 

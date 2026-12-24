@@ -24,6 +24,7 @@ import {
   ApiError,
   completeUserProfile,
   registerWithEmail,
+  resendOtpCode,
   uploadDocumentFile,
   verifyLoginOtp,
   type AuthUser,
@@ -70,6 +71,7 @@ export function RegisterScreen({
   // OTP state for fresh email+password registration
   const [otpPhase, setOtpPhase] = useState(false);
   const [challengeId, setChallengeId] = useState('');
+  const [registeredChallengeEmail, setRegisteredChallengeEmail] = useState('');
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [countdown, setCountdown] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
@@ -299,16 +301,19 @@ export function RegisterScreen({
 
   const handleVerifyRegisterOtp = async () => {
     const code = otpDigits.join('');
-    if (code.length < 6 || !challengeId) {
+    if (!registeredUser && (code.length < 6 || !challengeId)) {
       setError('Vui lòng nhập đủ 6 chữ số OTP.');
       return;
     }
     setError(null);
     setIsLoading(true);
     try {
-      const user = await verifyLoginOtp(challengeId, code);
+      let user = registeredUser;
+      if (!user) {
+        user = await verifyLoginOtp(challengeId, code);
+        setRegisteredUser(user);
+      }
       await saveProfileToServer(user.accessToken);
-      setRegisteredUser(user);
       setOtpPhase(false);
       setSubmitted(true);
     } catch (err) {
@@ -319,8 +324,34 @@ export function RegisterScreen({
             : err.message
         );
       } else {
-        setError('Không thể xác thực mã OTP.');
+        if (__DEV__) console.error('[OTP_VERIFY_ERR]', err);
+        setError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Không thể xác thực mã OTP.'
+        );
       }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (!challengeId || countdown > 0 || isLoading) return;
+    setError(null);
+    setIsLoading(true);
+    try {
+      const nextChallenge = await resendOtpCode(challengeId);
+      setChallengeId(nextChallenge.challengeId);
+      setOtpDigits(['', '', '', '', '', '']);
+      setCountdown(nextChallenge.resendAfter || 60);
+      setTimeout(() => otpRefs.current[0]?.focus(), 100);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Không thể gửi lại mã OTP lúc này.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -360,14 +391,40 @@ export function RegisterScreen({
 
     setError(null);
     setEmailError(null);
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (registeredUser) {
+      setIsLoading(true);
+      try {
+        await saveProfileToServer(registeredUser.accessToken);
+        setSubmitted(true);
+      } catch (err) {
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : 'Không thể lưu hồ sơ lúc này.'
+        );
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
     if (!verifiedEmail) {
+      if (challengeId && registeredChallengeEmail === normalizedEmail) {
+        setOtpPhase(true);
+        setTimeout(() => otpRefs.current[0]?.focus(), 100);
+        return;
+      }
+
       setIsLoading(true);
       try {
         const challenge = await registerWithEmail(
-          email.trim().toLowerCase(),
+          normalizedEmail,
           password,
           role
         );
+        setRegisteredChallengeEmail(normalizedEmail);
         setChallengeId(challenge.challengeId);
         setOtpDigits(['', '', '', '', '', '']);
         setCountdown(challenge.resendAfter || 60);
@@ -377,7 +434,13 @@ export function RegisterScreen({
         if (err instanceof ApiError) {
           if (err.status === 409) {
             setEmailError('Email này đã được đăng ký.');
-            scrollRef.current?.scrollTo({ y: 0, animated: true });
+            if (role === 'EXPERT' && expertStep === 2) {
+              setError(
+                'Email ở Bước 1 đã được đăng ký. Vui lòng quay lại để đổi email hoặc đăng nhập.'
+              );
+            } else {
+              scrollRef.current?.scrollTo({ y: 0, animated: true });
+            }
           } else {
             setError(err.message);
           }
@@ -425,7 +488,7 @@ export function RegisterScreen({
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       {/* Fixed Clean Header */}
-      <View style={styles.headerBar}>
+      <View style={[styles.headerBar, submitted && styles.headerBarCompact]}>
         <Pressable
           onPress={handleBackPress}
           hitSlop={8}
@@ -459,31 +522,120 @@ export function RegisterScreen({
 
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          submitted && styles.scrollContentCompact,
+        ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         bounces={false}
       >
         {submitted ? (
           <View style={styles.successContainer}>
-            <View style={styles.successIconWrap}>
-              <Ionicons
-                name={role === 'EXPERT' ? 'time-outline' : 'checkmark'}
-                size={26}
-                color={COLORS.white}
-              />
-            </View>
-            <Text style={styles.title}>
-              {role === 'EXPERT'
-                ? 'Đã gửi hồ sơ xét duyệt'
-                : 'Hồ sơ đã hoàn tất'}
-            </Text>
-            <Text style={styles.subtitle}>
-              {role === 'EXPERT'
-                ? `Cảm ơn ${fullName.trim()}. Đội ngũ PhysioGo sẽ kiểm duyệt CCCD & bằng cấp trong vòng 24 giờ.`
-                : `Chào mừng ${fullName.trim()} đến với PhysioGo! Bạn có thể tìm chuyên gia và đặt lịch ngay.`}
-            </Text>
+            {/* Centered Halo Hero */}
+            <View style={styles.successHero}>
+              <View style={styles.successHalo}>
+                <View style={styles.successIconWrap}>
+                  <Ionicons
+                    name={
+                      role === 'EXPERT'
+                        ? 'shield-checkmark'
+                        : 'checkmark-done'
+                    }
+                    size={30}
+                    color={COLORS.white}
+                  />
+                </View>
+              </View>
 
+              <View style={styles.successStatusPill}>
+                <View style={styles.successDot} />
+                <Text style={styles.successStatusText}>
+                  {role === 'EXPERT'
+                    ? 'Đang chờ thẩm định trong vòng 24 giờ'
+                    : 'Tài khoản đã kích hoạt'}
+                </Text>
+              </View>
+
+              <Text style={styles.successTitle}>
+                {role === 'EXPERT'
+                  ? 'Đã gửi hồ sơ xét duyệt'
+                  : 'Hồ sơ đã hoàn tất'}
+              </Text>
+              <Text style={styles.successSubtitle}>
+                {role === 'EXPERT'
+                  ? `Cảm ơn ${fullName.trim()}. Đội ngũ chuyên môn PhysioGo đang kiểm tra CCCD & bằng cấp của bạn.`
+                  : `Chào mừng ${fullName.trim()} đến với PhysioGo! Bạn có thể tìm chuyên gia và đặt lịch ngay.`}
+              </Text>
+            </View>
+
+            {/* Verification / Onboarding Timeline */}
+            <View style={styles.timelineCard}>
+              <Text style={styles.timelineHeading}>
+                {role === 'EXPERT' ? 'Quy trình xét duyệt' : 'Bước tiếp theo'}
+              </Text>
+
+              <View style={styles.timelineItem}>
+                <View style={[styles.timelineNode, styles.timelineNodeDone]}>
+                  <Ionicons name="checkmark" size={12} color={COLORS.white} />
+                </View>
+                <View style={styles.timelineContent}>
+                  <Text style={styles.timelineTitle}>
+                    Đã tiếp nhận hồ sơ & xác thực email
+                  </Text>
+                  <Text style={styles.timelineSub}>Hoàn tất</Text>
+                </View>
+              </View>
+
+              <View style={styles.timelineItem}>
+                <View
+                  style={[
+                    styles.timelineNode,
+                    role === 'EXPERT'
+                      ? styles.timelineNodeActive
+                      : styles.timelineNodeDone,
+                  ]}
+                >
+                  <Ionicons
+                    name={role === 'EXPERT' ? 'time-outline' : 'checkmark'}
+                    size={12}
+                    color={COLORS.white}
+                  />
+                </View>
+                <View style={styles.timelineContent}>
+                  <Text style={styles.timelineTitle}>
+                    {role === 'EXPERT'
+                      ? 'Thẩm định CCCD & chứng chỉ hành nghề'
+                      : 'Gợi ý chuyên gia phù hợp khu vực'}
+                  </Text>
+                  <Text style={styles.timelineSub}>
+                    {role === 'EXPERT'
+                      ? 'Dự kiến trong vòng 24 giờ làm việc'
+                      : 'Sẵn sàng ngay bây giờ'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.timelineItem}>
+                <View style={[styles.timelineNode, styles.timelineNodePending]}>
+                  <Text style={styles.timelineNum}>3</Text>
+                </View>
+                <View style={styles.timelineContent}>
+                  <Text style={styles.timelineTitle}>
+                    {role === 'EXPERT'
+                      ? 'Cấu hình lịch làm việc & bán kính Tại nhà'
+                      : 'Đặt lịch trị liệu tại nhà hoặc phòng khám'}
+                  </Text>
+                  <Text style={styles.timelineSub}>
+                    {role === 'EXPERT'
+                      ? 'Thiết lập sẵn trong mục Lịch làm'
+                      : 'Hỗ trợ tại Đà Nẵng & toàn quốc'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Summary Card */}
             <View style={styles.summaryCard}>
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Vai trò</Text>
@@ -491,21 +643,23 @@ export function RegisterScreen({
                   {role === 'EXPERT' ? 'Chuyên gia trị liệu' : 'Khách hàng'}
                 </Text>
               </View>
-              {verifiedEmail ? (
+              {(verifiedEmail || email.trim()) ? (
                 <View style={styles.summaryRow}>
                   <Text style={styles.summaryLabel}>Email</Text>
-                  <Text style={styles.summaryValue}>{verifiedEmail}</Text>
+                  <Text style={styles.summaryValue} numberOfLines={1}>
+                    {verifiedEmail || email.trim().toLowerCase()}
+                  </Text>
                 </View>
               ) : null}
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Số điện thoại</Text>
                 <Text style={styles.summaryValue}>{phone}</Text>
               </View>
-              <View style={styles.summaryRow}>
+              <View style={[styles.summaryRow, styles.summaryRowLast]}>
                 <Text style={styles.summaryLabel}>
                   {role === 'EXPERT' ? 'Chứng chỉ' : 'Khu vực'}
                 </Text>
-                <Text style={styles.summaryValue}>
+                <Text style={styles.summaryValue} numberOfLines={1}>
                   {role === 'EXPERT'
                     ? `${credentials.length} bằng cấp đã tải`
                     : district}
@@ -513,27 +667,38 @@ export function RegisterScreen({
               </View>
             </View>
 
-            <Pressable
-              onPress={() => onComplete(registeredUser)}
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                pressed && styles.primaryBtnPressed,
-              ]}
-            >
-              <Text style={styles.primaryBtnText}>
-                {role === 'EXPERT'
-                  ? 'Vào trang Chuyên gia'
-                  : 'Khám phá chuyên gia ngay'}
-              </Text>
-              <Ionicons name="arrow-forward" size={18} color={COLORS.white} />
-            </Pressable>
+            {/* Action Buttons */}
+            <View style={styles.successActions}>
+              <Pressable
+                onPress={() => onComplete(registeredUser)}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  pressed && styles.primaryBtnPressed,
+                ]}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {role === 'EXPERT'
+                    ? 'Vào trang Chuyên gia'
+                    : 'Khám phá chuyên gia ngay'}
+                </Text>
+                <Ionicons name="arrow-forward" size={18} color={COLORS.white} />
+              </Pressable>
 
-            <TouchableOpacity
-              style={styles.editBackBtn}
-              onPress={() => setSubmitted(false)}
-            >
-              <Text style={styles.editBackText}>← Chỉnh sửa lại thông tin</Text>
-            </TouchableOpacity>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.editBackBtn,
+                  pressed && styles.pressedMuted,
+                ]}
+                onPress={() => setSubmitted(false)}
+              >
+                <Ionicons
+                  name="create-outline"
+                  size={16}
+                  color={COLORS.textSecondary}
+                />
+                <Text style={styles.editBackText}>Chỉnh sửa lại thông tin</Text>
+              </Pressable>
+            </View>
           </View>
         ) : otpPhase ? (
           <View style={styles.content}>
@@ -568,7 +733,15 @@ export function RegisterScreen({
               <Text style={styles.otpCountdown}>
                 Gửi lại mã sau {countdown}s
               </Text>
-            ) : null}
+            ) : (
+              <TouchableOpacity
+                onPress={handleResendOtp}
+                disabled={isLoading}
+                style={styles.resendBtn}
+              >
+                <Text style={styles.resendBtnText}>Gửi lại mã OTP</Text>
+              </TouchableOpacity>
+            )}
 
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
           </View>
@@ -1146,8 +1319,6 @@ export function RegisterScreen({
                 </View>
               </View>
             )}
-
-            {error ? <Text style={styles.errorText}>{error}</Text> : null}
           </View>
         )}
       </ScrollView>
@@ -1155,6 +1326,12 @@ export function RegisterScreen({
       {/* Clean Sticky Bottom CTA */}
       {!submitted && (
         <View style={styles.bottomBar}>
+          {error && !otpPhase ? (
+            <View style={styles.bottomErrorBox}>
+              <Ionicons name="alert-circle" size={16} color={COLORS.danger} />
+              <Text style={[styles.errorText, { flex: 1 }]}>{error}</Text>
+            </View>
+          ) : null}
           <Pressable
             onPress={handleNextOrSubmit}
             disabled={isLoading}
@@ -1199,6 +1376,12 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 56 : 44,
     paddingBottom: SPACING.md,
     backgroundColor: COLORS.surface,
+  },
+  headerBarCompact: {
+    paddingBottom: 4,
+  },
+  scrollContentCompact: {
+    paddingTop: 4,
   },
   backIconBtn: {
     width: 40,
@@ -1350,6 +1533,16 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 12,
     color: COLORS.textMuted,
+  },
+  resendBtn: {
+    alignSelf: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+  },
+  resendBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: COLORS.primary,
   },
   segmentTrack: {
     flexDirection: 'row',
@@ -1515,6 +1708,18 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.danger,
   },
+  bottomErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: SPACING.sm,
+    paddingHorizontal: SPACING.sm + 2,
+    paddingVertical: SPACING.sm,
+    borderRadius: RADII.sm,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
   inputError: {
     borderColor: COLORS.danger,
     backgroundColor: '#FEF2F2',
@@ -1587,46 +1792,170 @@ const styles = StyleSheet.create({
     color: COLORS.white,
   },
   successContainer: {
-    marginTop: SPACING.xxl,
-    gap: SPACING.lg,
+    paddingTop: 0,
+    paddingBottom: SPACING.lg,
+    gap: SPACING.md + 2,
   },
-  successIconWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: COLORS.success,
+  successHero: {
+    alignItems: 'center',
+    gap: SPACING.xs + 2,
+    paddingHorizontal: SPACING.sm,
+  },
+  successHalo: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 2,
+  },
+  successIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  successStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  successDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: COLORS.success,
+  },
+  successStatusText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  successTitle: {
+    fontSize: 23,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+    textAlign: 'center',
+    marginTop: 2,
+  },
+  successSubtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+  },
+  timelineCard: {
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    padding: SPACING.lg,
+    gap: SPACING.md,
+  },
+  timelineHeading: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  timelineItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.md,
+  },
+  timelineNode: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  timelineNodeDone: {
+    backgroundColor: COLORS.success,
+  },
+  timelineNodeActive: {
+    backgroundColor: COLORS.primary,
+  },
+  timelineNodePending: {
+    backgroundColor: COLORS.surfaceTrack,
+  },
+  timelineNum: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: COLORS.textMuted,
+  },
+  timelineContent: {
+    flex: 1,
+    gap: 2,
+  },
+  timelineTitle: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  timelineSub: {
+    fontSize: 12,
+    color: COLORS.textMuted,
   },
   summaryCard: {
     borderRadius: RADII.lg,
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surfaceMuted,
-    padding: SPACING.lg,
-    gap: SPACING.md,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.sm,
   },
   summaryRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: SPACING.md,
+    paddingVertical: SPACING.md - 2,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.surfaceTrack,
+  },
+  summaryRowLast: {
+    borderBottomWidth: 0,
   },
   summaryLabel: {
     fontSize: 13,
     color: COLORS.textMuted,
   },
   summaryValue: {
-    fontSize: 13,
+    flex: 1,
+    textAlign: 'right',
+    fontSize: 13.5,
     fontWeight: '700',
     color: COLORS.textPrimary,
   },
+  successActions: {
+    gap: SPACING.sm + 2,
+  },
   editBackBtn: {
+    height: 48,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: SPACING.xs,
+    justifyContent: 'center',
+    gap: 6,
   },
   editBackText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
-    color: COLORS.textMuted,
+    color: COLORS.textSecondary,
   },
 });

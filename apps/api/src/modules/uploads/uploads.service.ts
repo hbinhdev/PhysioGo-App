@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { v2 as cloudinary } from 'cloudinary';
 import {
   BadRequestException,
   Injectable,
@@ -115,6 +116,31 @@ export class UploadsService {
       isPrivate,
       expiresIn: 300,
     };
+  }
+
+  getSignedReadUrl(key: string): string | null {
+    if (!key) return null;
+    if (key.startsWith('http://') || key.startsWith('https://')) return key;
+    if (key.startsWith('local-dev://')) return null;
+
+    const cloudName = this.config.get<string>('CLOUDINARY_CLOUD_NAME');
+    const apiKey = this.config.get<string>('CLOUDINARY_API_KEY');
+    const apiSecret = this.config.get<string>('CLOUDINARY_API_SECRET');
+    if (!cloudName || !apiKey || !apiSecret) return null;
+
+    cloudinary.config({
+      cloud_name: cloudName,
+      api_key: apiKey,
+      api_secret: apiSecret,
+      secure: true,
+    });
+
+    const isPrivate = key.includes('/private/');
+    return cloudinary.url(key, {
+      type: isPrivate ? 'authenticated' : 'upload',
+      sign_url: isPrivate,
+      secure: true,
+    });
   }
 }
 

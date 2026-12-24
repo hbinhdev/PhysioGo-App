@@ -40,6 +40,7 @@ interface ProfileScreenProps {
   authUser: AuthUser;
   onBack?: () => void;
   onOpenAvailability?: () => void;
+  onOpenServices?: () => void;
   onLogout: () => void;
 }
 
@@ -71,6 +72,7 @@ export function ProfileScreen({
   authUser,
   onBack,
   onOpenAvailability,
+  onOpenServices,
   onLogout,
 }: ProfileScreenProps) {
   const [loading, setLoading] = useState(true);
@@ -576,6 +578,30 @@ export function ProfileScreen({
                 </Text>
                 <Text style={styles.availabilitySub}>
                   Khung giờ theo thứ, bán kính km, phí vượt km & thời gian đệm
+                </Text>
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={18}
+                color={COLORS.textMuted}
+              />
+            </Pressable>
+          )}
+
+          {isExpert && onOpenServices && (
+            <Pressable
+              onPress={onOpenServices}
+              style={({ pressed }) => [
+                styles.availabilityShortcut,
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.availabilityTitle}>
+                  Gói dịch vụ cá nhân
+                </Text>
+                <Text style={styles.availabilitySub}>
+                  Tạo & sửa gói 60p/90p, giá tại phòng và giá tại nhà
                 </Text>
               </View>
               <Ionicons
@@ -1183,7 +1209,7 @@ const styles = StyleSheet.create({
     height: 38,
   },
   topTitle: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '700',
     color: COLORS.textPrimary,
   },

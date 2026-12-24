@@ -44,11 +44,30 @@ const TIME_PRESETS = [
   { label: 'Cả ngày', startTime: '08:00', endTime: '17:30' },
 ];
 
-const RADIUS_PRESETS = [5, 10, 15, 20, 30];
-const FEE_PRESETS = [0, 10000, 15000, 20000];
-const BUFFER_PRESETS = [0, 15, 30, 45];
+const SERVICE_MODE_OPTIONS: ReadonlyArray<{
+  key: WeeklyScheduleSlot['serviceMode'];
+  label: string;
+}> = [
+  { key: 'HOME', label: 'Tại nhà' },
+  { key: 'CLINIC', label: 'Tại phòng' },
+  { key: 'BOTH', label: 'Cả hai' },
+];
+
+const SERVICE_MODE_LABELS: Record<WeeklyScheduleSlot['serviceMode'], string> = {
+  HOME: 'Tại nhà',
+  CLINIC: 'Tại phòng',
+  BOTH: 'Cả hai',
+};
 
 const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function formatMoneyInput(raw: string): string {
+  const digits = raw.replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  return digits
+    .replace(/^0+(?=\d)/, '')
+    .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
 
 export function AvailabilityScreen({
   authUser,
@@ -63,6 +82,7 @@ export function AvailabilityScreen({
   const [extraKmFeeVnd, setExtraKmFeeVnd] = useState('15000');
   const [bufferMinutes, setBufferMinutes] = useState('15');
   const [weeklySlots, setWeeklySlots] = useState<WeeklyScheduleSlot[]>([]);
+  const [expandedDay, setExpandedDay] = useState<number | null>(null);
 
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -71,7 +91,7 @@ export function AvailabilityScreen({
     setAcceptsHome(cfg.acceptsHome);
     setAcceptsClinic(cfg.acceptsClinic);
     setMaxRadiusKm(String(cfg.maxRadiusKm));
-    setExtraKmFeeVnd(String(cfg.extraKmFeeVnd));
+    setExtraKmFeeVnd(formatMoneyInput(String(cfg.extraKmFeeVnd)));
     setBufferMinutes(String(cfg.bufferMinutes));
     setWeeklySlots(cfg.weeklySlots);
   }, []);
@@ -105,10 +125,30 @@ export function AvailabilityScreen({
     dayOfWeek: number,
     patch: Partial<WeeklyScheduleSlot>
   ) => {
+    setSuccessMsg(null);
     setWeeklySlots((prev) =>
       prev.map((slot) =>
         slot.dayOfWeek === dayOfWeek ? { ...slot, ...patch } : slot
       )
+    );
+  };
+
+  const applySlotToEnabledDays = (source: WeeklyScheduleSlot) => {
+    setError(null);
+    setWeeklySlots((prev) =>
+      prev.map((slot) =>
+        slot.enabled
+          ? {
+              ...slot,
+              startTime: source.startTime,
+              endTime: source.endTime,
+              serviceMode: source.serviceMode,
+            }
+          : slot
+      )
+    );
+    setSuccessMsg(
+      `Đã sao chép khung giờ ${DAY_LABELS[source.dayOfWeek]} cho các ngày đang bật. Nhớ bấm "Lưu cấu hình lịch" để lưu lại.`
     );
   };
 
@@ -129,7 +169,7 @@ export function AvailabilityScreen({
       return;
     }
 
-    const fee = Number.parseInt(extraKmFeeVnd, 10);
+    const fee = Number.parseInt(extraKmFeeVnd.replace(/[^0-9]/g, ''), 10);
     if (Number.isNaN(fee) || fee < 0 || fee > 500000) {
       setError('Phí vượt km phải từ 0 đến 500.000đ.');
       return;
@@ -271,66 +311,24 @@ export function AvailabilityScreen({
 
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>Bán kính phục vụ tối đa (km)</Text>
-              <View style={styles.chipRow}>
-                {RADIUS_PRESETS.map((km) => {
-                  const active = maxRadiusKm === String(km);
-                  return (
-                    <Pressable
-                      key={km}
-                      onPress={() => setMaxRadiusKm(String(km))}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text
-                        style={[
-                          styles.chipText,
-                          active && styles.chipTextActive,
-                        ]}
-                      >
-                        {km} km
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
               <TextInput
                 style={styles.input}
                 keyboardType="number-pad"
                 value={maxRadiusKm}
-                onChangeText={setMaxRadiusKm}
-                placeholder="10"
+                onChangeText={(v) => setMaxRadiusKm(v.replace(/[^0-9]/g, ''))}
+                placeholder="Nhập số km (1 – 50)"
                 placeholderTextColor={COLORS.textPlaceholder}
               />
             </View>
 
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>Phí km vượt (VNĐ / km)</Text>
-              <View style={styles.chipRow}>
-                {FEE_PRESETS.map((fee) => {
-                  const active = extraKmFeeVnd === String(fee);
-                  return (
-                    <Pressable
-                      key={fee}
-                      onPress={() => setExtraKmFeeVnd(String(fee))}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text
-                        style={[
-                          styles.chipText,
-                          active && styles.chipTextActive,
-                        ]}
-                      >
-                        {fee === 0 ? 'Miễn phí' : `${fee / 1000}k`}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
               <TextInput
                 style={styles.input}
                 keyboardType="number-pad"
                 value={extraKmFeeVnd}
-                onChangeText={setExtraKmFeeVnd}
-                placeholder="15000"
+                onChangeText={(v) => setExtraKmFeeVnd(formatMoneyInput(v))}
+                placeholder="Nhập phí (VD: 15.000, 0 nếu miễn phí)"
                 placeholderTextColor={COLORS.textPlaceholder}
               />
             </View>
@@ -339,33 +337,12 @@ export function AvailabilityScreen({
               <Text style={styles.label}>
                 Thời gian đệm giữa các ca (phút)
               </Text>
-              <View style={styles.chipRow}>
-                {BUFFER_PRESETS.map((mins) => {
-                  const active = bufferMinutes === String(mins);
-                  return (
-                    <Pressable
-                      key={mins}
-                      onPress={() => setBufferMinutes(String(mins))}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text
-                        style={[
-                          styles.chipText,
-                          active && styles.chipTextActive,
-                        ]}
-                      >
-                        {mins} phút
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
               <TextInput
                 style={styles.input}
                 keyboardType="number-pad"
                 value={bufferMinutes}
-                onChangeText={setBufferMinutes}
-                placeholder="15"
+                onChangeText={(v) => setBufferMinutes(v.replace(/[^0-9]/g, ''))}
+                placeholder="Nhập số phút (0 – 120)"
                 placeholderTextColor={COLORS.textPlaceholder}
               />
             </View>
@@ -373,109 +350,173 @@ export function AvailabilityScreen({
 
           {/* Weekly Schedule */}
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Khung giờ làm việc theo thứ</Text>
-            {weeklySlots.map((slot, idx) => (
-              <View
-                key={slot.dayOfWeek}
-                style={[styles.dayBlock, idx > 0 && styles.dayDivider]}
-              >
-                <View style={styles.dayHeader}>
-                  <Text style={styles.dayTitle}>
-                    {DAY_LABELS[slot.dayOfWeek]}
-                  </Text>
-                  <Switch
-                    value={slot.enabled}
-                    onValueChange={(val) =>
-                      updateSlot(slot.dayOfWeek, { enabled: val })
-                    }
-                    trackColor={{ false: COLORS.border, true: COLORS.primary }}
-                    thumbColor={COLORS.white}
-                  />
-                </View>
-
-                {slot.enabled && (
-                  <>
-                    <View style={styles.timeRow}>
-                      <View style={styles.timeCol}>
-                        <Text style={styles.timeLabel}>Bắt đầu</Text>
-                        <TextInput
-                          style={styles.timeInput}
-                          value={slot.startTime}
-                          onChangeText={(v) =>
-                            updateSlot(slot.dayOfWeek, { startTime: v })
-                          }
-                          placeholder="08:00"
-                          maxLength={5}
-                        />
-                      </View>
-                      <Text style={styles.timeDash}>→</Text>
-                      <View style={styles.timeCol}>
-                        <Text style={styles.timeLabel}>Kết thúc</Text>
-                        <TextInput
-                          style={styles.timeInput}
-                          value={slot.endTime}
-                          onChangeText={(v) =>
-                            updateSlot(slot.dayOfWeek, { endTime: v })
-                          }
-                          placeholder="17:30"
-                          maxLength={5}
-                        />
-                      </View>
-                    </View>
-
-                    <View style={styles.presetRow}>
-                      {TIME_PRESETS.map((preset) => (
-                        <Pressable
-                          key={preset.label}
-                          onPress={() =>
-                            updateSlot(slot.dayOfWeek, {
-                              startTime: preset.startTime,
-                              endTime: preset.endTime,
-                            })
-                          }
-                          style={styles.presetBtn}
+            <View style={styles.cardHeaderRow}>
+              <Text style={styles.cardTitle}>Khung giờ làm việc theo thứ</Text>
+              <Text style={styles.cardMetaText}>
+                {weeklySlots.filter((s) => s.enabled).length}/7 ngày mở
+              </Text>
+            </View>
+            {weeklySlots.map((slot, idx) => {
+              const isExpanded = slot.enabled && expandedDay === slot.dayOfWeek;
+              const modeLabel = SERVICE_MODE_LABELS[slot.serviceMode];
+              return (
+                <View
+                  key={slot.dayOfWeek}
+                  style={[styles.dayBlock, idx > 0 && styles.dayDivider]}
+                >
+                  <View style={styles.dayHeader}>
+                    <Pressable
+                      onPress={() => {
+                        if (!slot.enabled) return;
+                        setExpandedDay(isExpanded ? null : slot.dayOfWeek);
+                      }}
+                      style={styles.daySummaryBtn}
+                    >
+                      <View style={styles.dayTextCol}>
+                        <Text style={styles.dayTitle}>
+                          {DAY_LABELS[slot.dayOfWeek]}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.daySummary,
+                            !slot.enabled && styles.daySummaryOff,
+                          ]}
                         >
-                          <Text style={styles.presetText}>{preset.label}</Text>
-                        </Pressable>
-                      ))}
-                    </View>
+                          {slot.enabled
+                            ? `${slot.startTime} – ${slot.endTime} · ${modeLabel}`
+                            : 'Nghỉ'}
+                        </Text>
+                      </View>
+                      {slot.enabled && (
+                        <Ionicons
+                          name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                          size={16}
+                          color={COLORS.textMuted}
+                        />
+                      )}
+                    </Pressable>
+                    <Switch
+                      value={slot.enabled}
+                      onValueChange={(val) => {
+                        updateSlot(slot.dayOfWeek, { enabled: val });
+                        if (val) {
+                          setExpandedDay(slot.dayOfWeek);
+                        } else if (expandedDay === slot.dayOfWeek) {
+                          setExpandedDay(null);
+                        }
+                      }}
+                      trackColor={{ false: COLORS.border, true: COLORS.primary }}
+                      thumbColor={COLORS.white}
+                    />
+                  </View>
 
-                    <View style={styles.modeTrack}>
-                      {(
-                        [
-                          { key: 'HOME', label: 'Tại nhà' },
-                          { key: 'CLINIC', label: 'Tại phòng' },
-                          { key: 'BOTH', label: 'Cả hai' },
-                        ] as const
-                      ).map((m) => {
-                        const active = slot.serviceMode === m.key;
-                        return (
-                          <Pressable
-                            key={m.key}
-                            onPress={() =>
-                              updateSlot(slot.dayOfWeek, { serviceMode: m.key })
+                  {isExpanded && (
+                    <View style={styles.dayEditor}>
+                      <View style={styles.timeRow}>
+                        <View style={styles.timeCol}>
+                          <Text style={styles.timeLabel}>Bắt đầu</Text>
+                          <TextInput
+                            style={styles.timeInput}
+                            value={slot.startTime}
+                            onChangeText={(v) =>
+                              updateSlot(slot.dayOfWeek, { startTime: v })
                             }
-                            style={[
-                              styles.modeThumb,
-                              active && styles.modeThumbActive,
-                            ]}
-                          >
-                            <Text
+                            placeholder="08:00"
+                            maxLength={5}
+                          />
+                        </View>
+                        <Text style={styles.timeDash}>→</Text>
+                        <View style={styles.timeCol}>
+                          <Text style={styles.timeLabel}>Kết thúc</Text>
+                          <TextInput
+                            style={styles.timeInput}
+                            value={slot.endTime}
+                            onChangeText={(v) =>
+                              updateSlot(slot.dayOfWeek, { endTime: v })
+                            }
+                            placeholder="17:30"
+                            maxLength={5}
+                          />
+                        </View>
+                      </View>
+
+                      <View style={styles.presetRow}>
+                        {TIME_PRESETS.map((preset) => {
+                          const active =
+                            slot.startTime === preset.startTime &&
+                            slot.endTime === preset.endTime;
+                          return (
+                            <Pressable
+                              key={preset.label}
+                              onPress={() =>
+                                updateSlot(slot.dayOfWeek, {
+                                  startTime: preset.startTime,
+                                  endTime: preset.endTime,
+                                })
+                              }
                               style={[
-                                styles.modeText,
-                                active && styles.modeTextActive,
+                                styles.presetBtn,
+                                active && styles.presetBtnActive,
                               ]}
                             >
-                              {m.label}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
+                              <Text
+                                style={[
+                                  styles.presetText,
+                                  active && styles.presetTextActive,
+                                ]}
+                              >
+                                {preset.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+
+                      <View style={styles.modeTrack}>
+                        {SERVICE_MODE_OPTIONS.map((m) => {
+                          const active = slot.serviceMode === m.key;
+                          return (
+                            <Pressable
+                              key={m.key}
+                              onPress={() =>
+                                updateSlot(slot.dayOfWeek, { serviceMode: m.key })
+                              }
+                              style={[
+                                styles.modeThumb,
+                                active && styles.modeThumbActive,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.modeText,
+                                  active && styles.modeTextActive,
+                                ]}
+                              >
+                                {m.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+
+                      <Pressable
+                        onPress={() => applySlotToEnabledDays(slot)}
+                        style={styles.copyAllBtn}
+                      >
+                        <Ionicons
+                          name="copy-outline"
+                          size={14}
+                          color={COLORS.primaryDark}
+                        />
+                        <Text style={styles.copyAllText}>
+                          Áp dụng cho tất cả ngày đang bật
+                        </Text>
+                      </Pressable>
                     </View>
-                  </>
-                )}
-              </View>
-            ))}
+                  )}
+                </View>
+              );
+            })}
           </View>
         </ScrollView>
       )}
@@ -539,7 +580,7 @@ const styles = StyleSheet.create({
     height: 38,
   },
   topTitle: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '700',
     color: COLORS.textPrimary,
   },
@@ -604,6 +645,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.textPrimary,
   },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  cardMetaText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+  },
   toggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -633,32 +685,6 @@ const styles = StyleSheet.create({
   label: {
     ...TYPOGRAPHY.label,
   },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADII.pill,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceMuted,
-  },
-  chipActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primarySoft,
-  },
-  chipText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  chipTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: '700',
-  },
   input: {
     height: 46,
     borderRadius: RADII.md,
@@ -671,22 +697,47 @@ const styles = StyleSheet.create({
   },
   dayBlock: {
     gap: 10,
-    paddingTop: 4,
   },
   dayDivider: {
     borderTopWidth: 1,
     borderTopColor: COLORS.surfaceTrack,
-    paddingTop: SPACING.md,
+    paddingTop: SPACING.sm,
   },
   dayHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  daySummaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+    paddingRight: 4,
+  },
+  dayTextCol: {
+    gap: 2,
   },
   dayTitle: {
     fontSize: 14.5,
     fontWeight: '700',
     color: COLORS.textPrimary,
+  },
+  daySummary: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.primaryDark,
+  },
+  daySummaryOff: {
+    color: COLORS.textMuted,
+    fontWeight: '500',
+  },
+  dayEditor: {
+    gap: 10,
+    paddingTop: 4,
+    paddingBottom: 4,
   },
   timeRow: {
     flexDirection: 'row',
@@ -727,11 +778,35 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: RADII.sm,
     backgroundColor: COLORS.surfaceMuted,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  presetBtnActive: {
+    backgroundColor: COLORS.primarySoft,
+    borderColor: COLORS.primaryBorder,
   },
   presetText: {
     fontSize: 12,
     fontWeight: '600',
     color: COLORS.textSecondary,
+  },
+  presetTextActive: {
+    color: COLORS.primaryDark,
+    fontWeight: '700',
+  },
+  copyAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: RADII.sm,
+    backgroundColor: COLORS.primarySoft,
+  },
+  copyAllText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.primaryDark,
   },
   modeTrack: {
     flexDirection: 'row',

@@ -98,6 +98,43 @@ export class ProvidersService {
       return item;
     });
   }
+  updateSpecialty(actorId: string, id: string, d: SpecialtyDto) {
+    return this.unique(async (tx) => {
+      const item = await tx.findOneBy(Specialty, { id });
+      if (!item) throw new NotFoundException('SPECIALTY_NOT_FOUND');
+      item.name = d.name.trim();
+      item.requiresCertificate = d.requiresCertificate;
+      await tx.save(Specialty, item);
+      await tx.insert(AuditLog, {
+        actorId,
+        targetId: item.id,
+        action: 'SPECIALTY_UPDATED',
+      });
+      return item;
+    });
+  }
+  async deleteSpecialty(actorId: string, id: string) {
+    try {
+      return await this.db.transaction(async (tx) => {
+        const item = await tx.findOneBy(Specialty, { id });
+        if (!item) throw new NotFoundException('SPECIALTY_NOT_FOUND');
+        await tx.delete(Specialty, { id });
+        await tx.insert(AuditLog, {
+          actorId,
+          targetId: item.id,
+          action: 'SPECIALTY_DELETED',
+        });
+        return { deleted: true, id: item.id };
+      });
+    } catch (err) {
+      if (
+        err instanceof QueryFailedError &&
+        Reflect.get(err.driverError, 'code') === '23503'
+      )
+        throw new ConflictException('SPECIALTY_IN_USE');
+      throw err;
+    }
+  }
   async active(tx: EntityManager, id: string) {
     const user = await tx.findOne(User, {
       where: { id, role: Role.Provider },

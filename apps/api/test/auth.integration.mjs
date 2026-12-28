@@ -150,6 +150,7 @@ try {
   await get('users', b).expect(403);
   await write('admins', second, b).expect(403);
   await providerTests({
+    customerId: member.id,
     images,
     storage,
     db: app.get(DataSource),

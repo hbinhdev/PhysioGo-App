@@ -2,6 +2,7 @@ import {
   Controller,
   Post,
   Get,
+  Patch,
   Query,
   Body,
   Param,
@@ -63,6 +64,19 @@ export class ProvidersController {
     @Body() d: SpecialtyDto,
   ) {
     return this.providers.addSpecialty(r.principal.id, d);
+  }
+  @Patch('specialties/:id') updateSpecialty(
+    @Req() r: AuthRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() d: SpecialtyDto,
+  ) {
+    return this.providers.updateSpecialty(r.principal.id, id, d);
+  }
+  @Delete('specialties/:id') deleteSpecialty(
+    @Req() r: AuthRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.providers.deleteSpecialty(r.principal.id, id);
   }
   @Get('providers') providersList(@Query() q: ProviderQuery) {
     return this.providers.list(q);

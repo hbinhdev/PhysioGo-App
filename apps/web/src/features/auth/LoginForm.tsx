@@ -1,25 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Eye, EyeOff } from "lucide-react";
 import {
   ApiError,
   getCurrentUser,
   loginWithPassword,
-  logoutSession,
   verifyLoginOtp,
-  type AuthUser,
 } from "@/lib/authApi";
 import { OtpInput } from "./OtpInput";
-import { SocialAuthButtons } from "./SocialAuthButtons";
-import { NotificationPermissionBanner } from "./NotificationPermissionBanner";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function LoginForm() {
-  const [step, setStep] = useState<"CREDENTIALS" | "OTP" | "SUCCESS">(
-    "CREDENTIALS"
-  );
+  const router = useRouter();
+  const [step, setStep] = useState<"CREDENTIALS" | "OTP">("CREDENTIALS");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -28,23 +24,23 @@ export function LoginForm() {
   const [countdown, setCountdown] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
 
   useEffect(() => {
     let active = true;
     getCurrentUser()
       .then((user) => {
         if (!active) return;
-        setAuthUser(user);
-        setStep("SUCCESS");
+        if (user.role?.toUpperCase() === "ADMIN") {
+          router.replace("/admin");
+        }
       })
       .catch(() => {
-        // Not logged in yet; keep login screen
+        // Not logged in yet
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -70,8 +66,11 @@ export function LoginForm() {
     try {
       const res = await loginWithPassword(normalizedEmail, password);
       if (res.requiresOtp === false) {
-        setAuthUser(res);
-        setStep("SUCCESS");
+        if (res.role?.toUpperCase() !== "ADMIN") {
+          setError("Tài khoản này không có quyền quản trị (ADMIN).");
+          return;
+        }
+        router.replace("/admin");
         return;
       }
       setChallengeId(res.challengeId);
@@ -101,8 +100,7 @@ export function LoginForm() {
     try {
       const res = await loginWithPassword(normalizedEmail, password);
       if (res.requiresOtp === false) {
-        setAuthUser(res);
-        setStep("SUCCESS");
+        router.replace("/admin");
         return;
       }
       setChallengeId(res.challengeId);
@@ -132,8 +130,11 @@ export function LoginForm() {
     setIsLoading(true);
     try {
       const user = await verifyLoginOtp(challengeId, otp);
-      setAuthUser(user);
-      setStep("SUCCESS");
+      if (user.role?.toUpperCase() !== "ADMIN") {
+        setError("Tài khoản này không có quyền quản trị (ADMIN).");
+        return;
+      }
+      router.replace("/admin");
     } catch (err) {
       if (err instanceof ApiError) {
         setError(
@@ -149,200 +150,149 @@ export function LoginForm() {
     }
   };
 
-  const handleReset = async () => {
-    try {
-      await logoutSession();
-    } catch {
-      // Ignore logout cleanup errors
-    }
-    setStep("CREDENTIALS");
-    setOtp("");
-    setChallengeId("");
-    setAuthUser(null);
-    setError(null);
-  };
-
-  if (step === "SUCCESS" && authUser) {
+  if (step === "OTP") {
     return (
-      <NotificationPermissionBanner
-        userLabel={`${authUser.email} • ${authUser.role}`}
-        role="CLIENT"
-        onReset={handleReset}
-      />
+      <form onSubmit={handleVerifyOtp} className="space-y-4">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-teal-200/70 bg-teal-50/70 px-3.5 py-2.5 dark:border-teal-800 dark:bg-teal-500/10">
+          <div className="min-w-0">
+            <p className="text-xs text-teal-800 dark:text-teal-300">
+              Mã OTP 6 số đã gửi đến
+            </p>
+            <p className="truncate text-sm font-semibold text-teal-950 dark:text-teal-100">
+              {normalizedEmail}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setStep("CREDENTIALS");
+              setError(null);
+            }}
+            className="shrink-0 text-xs font-semibold text-teal-700 underline hover:text-teal-900 dark:text-teal-400 cursor-pointer"
+          >
+            Đổi
+          </button>
+        </div>
+
+        <div>
+          <label className="mb-2 block text-xs font-medium text-slate-700 dark:text-slate-300">
+            Nhập mã xác thực OTP
+          </label>
+          <OtpInput
+            value={otp}
+            disabled={isLoading}
+            onChange={(val) => {
+              setOtp(val);
+              if (error) setError(null);
+            }}
+          />
+          {error && (
+            <p className="mt-2 text-xs font-medium text-rose-600 dark:text-rose-400">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          disabled={isLoading || otp.length < 6}
+          className="h-11 w-full rounded-xl bg-teal-700 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 cursor-pointer"
+        >
+          {isLoading ? "Đang xác thực..." : "Xác nhận đăng nhập"}
+        </button>
+
+        <div className="text-center text-xs text-slate-500 dark:text-slate-400">
+          {countdown > 0 ? (
+            <span>
+              Gửi lại mã sau <strong className="tabular-nums">{countdown}s</strong>
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={handleResendOtp}
+              className="font-semibold text-teal-700 hover:underline dark:text-teal-400 cursor-pointer"
+            >
+              Gửi lại mã OTP
+            </button>
+          )}
+        </div>
+      </form>
     );
   }
 
   return (
-    <div className="space-y-6">
-      {step === "CREDENTIALS" ? (
-        <form onSubmit={handleLogin} className="space-y-4">
-          <div>
-            <label
-              htmlFor="login-email"
-              className="block text-sm font-medium text-slate-700 mb-1.5"
-            >
-              Email
-            </label>
-            <input
-              id="login-email"
-              type="email"
-              autoComplete="email"
-              placeholder="name@example.com"
-              value={email}
-              onChange={(e) => {
-                setEmail(e.target.value);
-                if (error) setError(null);
-              }}
-              className="w-full h-12 px-4 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 outline-none transition"
-            />
-          </div>
+    <form onSubmit={handleLogin} className="space-y-4">
+      <div>
+        <label
+          htmlFor="login-email"
+          className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+        >
+          Email
+        </label>
+        <input
+          id="login-email"
+          type="email"
+          autoComplete="email"
+          placeholder="admin@gmail.com"
+          value={email}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            if (error) setError(null);
+          }}
+          className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-teal-400"
+        />
+      </div>
 
-          <div>
-            <label
-              htmlFor="login-password"
-              className="block text-sm font-medium text-slate-700 mb-1.5"
-            >
-              Mật khẩu
-            </label>
-            <div className="relative flex items-center">
-              <input
-                id="login-password"
-                type={showPassword ? "text" : "password"}
-                autoComplete="current-password"
-                placeholder="Nhập mật khẩu"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (error) setError(null);
-                }}
-                className="w-full h-12 pl-4 pr-14 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 outline-none transition"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-3 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
-              >
-                {showPassword ? "Ẩn" : "Hiện"}
-              </button>
-            </div>
-          </div>
-
-          {error && (
-            <p className="text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-              {error}
-            </p>
-          )}
-
+      <div>
+        <label
+          htmlFor="login-password"
+          className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+        >
+          Mật khẩu
+        </label>
+        <div className="relative flex items-center">
+          <input
+            id="login-password"
+            type={showPassword ? "text" : "password"}
+            autoComplete="current-password"
+            placeholder="Nhập mật khẩu"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              if (error) setError(null);
+            }}
+            className="h-11 w-full rounded-xl border border-slate-300 bg-white pr-11 pl-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-teal-400"
+          />
           <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 active:scale-[0.99] text-white text-sm font-semibold shadow-sm shadow-teal-700/20 transition disabled:opacity-60 cursor-pointer"
+            type="button"
+            onClick={() => setShowPassword((prev) => !prev)}
+            aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+            title={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+            className="absolute right-2.5 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
           >
-            {isLoading ? "Đang đăng nhập..." : "Đăng nhập"}
-          </button>
-        </form>
-      ) : (
-        <form onSubmit={handleVerifyOtp} className="space-y-5">
-          <div className="rounded-xl bg-teal-50/70 border border-teal-200/70 px-4 py-3 flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-xs text-teal-800">Mã OTP 6 số đã gửi đến</p>
-              <p className="text-sm font-bold text-teal-950 truncate">
-                {normalizedEmail}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setStep("CREDENTIALS");
-                setError(null);
-              }}
-              className="text-xs font-semibold text-teal-700 hover:text-teal-900 underline shrink-0 cursor-pointer"
-            >
-              Đổi tài khoản
-            </button>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">
-              Nhập mã xác thực OTP
-            </label>
-            <OtpInput
-              value={otp}
-              disabled={isLoading}
-              onChange={(val) => {
-                setOtp(val);
-                if (error) setError(null);
-              }}
-            />
-            {error && (
-              <p className="mt-2 text-xs font-medium text-rose-600">{error}</p>
-            )}
-          </div>
-
-          <button
-            type="submit"
-            disabled={isLoading || otp.length < 6}
-            className="w-full h-12 rounded-xl bg-teal-700 hover:bg-teal-800 active:scale-[0.99] text-white text-sm font-semibold shadow-sm shadow-teal-700/20 transition disabled:opacity-60 cursor-pointer"
-          >
-            {isLoading ? "Đang xác thực..." : "Xác nhận đăng nhập"}
-          </button>
-
-          <div className="text-center text-xs text-slate-500">
-            {countdown > 0 ? (
-              <span>
-                Gửi lại mã sau{" "}
-                <strong className="text-slate-800">{countdown}s</strong>
-              </span>
+            {showPassword ? (
+              <EyeOff className="h-4 w-4" aria-hidden="true" />
             ) : (
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={handleResendOtp}
-                className="font-semibold text-teal-700 hover:text-teal-800 cursor-pointer"
-              >
-                Gửi lại mã OTP
-              </button>
+              <Eye className="h-4 w-4" aria-hidden="true" />
             )}
-          </div>
-        </form>
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-600 dark:border-rose-800/70 dark:bg-rose-500/10 dark:text-rose-300">
+          {error}
+        </p>
       )}
 
-      {/* Google 1-Tap (Firebase Auth) */}
-      <div className="relative flex items-center">
-        <div className="flex-grow border-t border-slate-200" />
-        <span className="mx-3 text-xs font-medium text-slate-400 uppercase tracking-wider">
-          Hoặc
-        </span>
-        <div className="flex-grow border-t border-slate-200" />
-      </div>
-
-      <SocialAuthButtons
-        onGoogleClick={() =>
-          setError(
-            "Vui lòng cấu hình Firebase Web SDK (NEXT_PUBLIC_FIREBASE_*) để kích hoạt Google Sign-In."
-          )
-        }
-        loading={isLoading}
-      />
-
-      {/* Register & Browse without login */}
-      <div className="pt-4 border-t border-slate-100 flex flex-col items-center gap-2">
-        <p className="text-xs text-slate-600">
-          Chưa có tài khoản?{" "}
-          <Link
-            href="/register"
-            className="font-semibold text-teal-700 hover:text-teal-800"
-          >
-            Đăng ký ngay
-          </Link>
-        </p>
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-teal-700 transition"
-        >
-          ← Quay lại trang chủ
-        </Link>
-      </div>
-    </div>
+      <button
+        type="submit"
+        disabled={isLoading}
+        className="h-11 w-full rounded-xl bg-teal-700 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400 cursor-pointer"
+      >
+        {isLoading ? "Đang đăng nhập..." : "Đăng nhập"}
+      </button>
+    </form>
   );
 }

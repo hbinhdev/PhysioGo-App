@@ -1,3 +1,4 @@
+import { BookingsModule } from './modules/bookings/bookings.module.js';
 import { ProvidersModule } from './modules/providers/providers.module.js';
 import { ServicesModule } from './modules/services/services.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
@@ -66,6 +67,7 @@ import { HealthController } from './health/health.controller.js';
     UploadsModule,
     ProvidersModule,
     ServicesModule,
+    BookingsModule,
     ThrottlerModule.forRoot([
       {
         ttl: 60000,

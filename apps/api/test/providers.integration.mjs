@@ -1,8 +1,10 @@
+import { bookingTests } from './bookings.integration.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
 import { User } from '../dist/modules/auth/entities/user.entity.js';
 export async function providerTests({
+  customerId,
   images,
   storage,
   db,
@@ -121,6 +123,19 @@ export async function providerTests({
     const notices = await get(p + '/notifications').expect(200);
     assert.equal(notices.body.data.length, 2);
     assert.ok(!JSON.stringify(notices.body).includes('private'));
+    await bookingTests({
+      db,
+      api,
+      admin,
+      headers,
+      a,
+      b,
+      get,
+      write,
+      customerId,
+      providerId: provider.id,
+      specialtyId: specialty.id,
+    });
     await write(p + '/suspend', { version: 2, reason: 'test' }).expect(200);
     assert.equal((await get(p).expect(200)).body.eligible, false);
     await write(p + '/reactivate', { version: 3, reason: 'resolved' }).expect(

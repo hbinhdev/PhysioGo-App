@@ -94,36 +94,7 @@ export class AuthService {
     );
     if (!valid || !user) throw new UnauthorizedException();
 
-    const requiresOtp =
-      user.role !== Role.Client && user.role !== Role.Expert;
-
-    if (!requiresOtp) {
-      const tokens = await this.db.transaction(async (tx) => {
-        const current = await tx.findOne(User, {
-          where: {
-            id: user.id,
-            active: true,
-            email: input.email.toLowerCase(),
-          },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!current || !user.passwordHash) throw new UnauthorizedException();
-        await tx.delete(Session, { expiresAt: LessThanOrEqual(new Date()) });
-        const s = tx.create(Session, {
-          id: randomUUID(),
-          userId: current.id,
-          expiresAt: new Date(Date.now() + 7 * 86400000),
-        });
-        const issued = this.issue(s, current);
-        await tx.insert(Session, s);
-        return issued;
-      });
-      return { requiresOtp: false as const, ...tokens };
-    }
-
-    const code = randomInt(1000000).toString().padStart(6, '0');
-    const challengeId = randomUUID();
-    const email = await this.db.transaction(async (tx) => {
+    const tokens = await this.db.transaction(async (tx) => {
       const current = await tx.findOne(User, {
         where: {
           id: user.id,
@@ -138,36 +109,18 @@ export class AuthService {
         effectiveStatus(current) !== UserStatus.Active
       )
         throw new UnauthorizedException();
-      const previous = await tx.findOneBy(LoginOtp, { userId: user.id });
-      if (previous && Date.now() - previous.sentAt.getTime() < 60000)
-        throw new HttpException('Wait before requesting another code', 429);
-      await tx.upsert(
-        LoginOtp,
-        {
-          userId: user.id,
-          challengeId,
-          mac: this.mac(challengeId, code),
-          attempts: 0,
-          sentAt: new Date(),
-        },
-        ['userId'],
-      );
-      return current.email;
+      await tx.delete(Session, { expiresAt: LessThanOrEqual(new Date()) });
+      const s = tx.create(Session, {
+        id: randomUUID(),
+        userId: current.id,
+        verifiedAt: current.role === Role.Admin ? new Date() : null,
+        expiresAt: new Date(Date.now() + 7 * 86400000),
+      });
+      const issued = this.issue(s, current);
+      await tx.insert(Session, s);
+      return issued;
     });
-    try {
-      await this.mailer.send(email, code);
-    } catch (error) {
-      await this.db
-        .getRepository(LoginOtp)
-        .update({ challengeId }, { mac: '', attempts: 5 });
-      throw error;
-    }
-    return {
-      requiresOtp: true as const,
-      challengeId,
-      expiresIn: 300,
-      resendAfter: 60,
-    };
+    return { requiresOtp: false as const, ...tokens };
   }
   async register(input: RegisterDto) {
     const email = input.email.toLowerCase().trim();

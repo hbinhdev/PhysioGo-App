@@ -64,6 +64,10 @@ Tổ chức theo **Feature Module** trong `apps/api/src/`:
    - Code UI mobile -> `apps/mobile`
    - Code API / DB / nghiệp vụ backend -> `apps/api`
    - Contract dùng chung -> `packages/shared`
+5. **Giới hạn kích thước file & Chia nhỏ Component (300–500 dòng)**:
+   - Mỗi file source code chỉ nên dài khoảng **300–500 dòng** (tối đa **500 dòng**).
+   - Khi một trang (`page.tsx`), component hoặc module vượt quá ~400 dòng, bắt buộc tách nhỏ theo trách nhiệm (Modal, Drawer, Table/View, API theo domain) vào `src/features/<feature>/` hoặc `src/lib/<domain>/`.
+   - Các UI pattern lặp lại từ 2 trang trở lên (tab, phân trang, lưới thông tin chi tiết, bảng dữ liệu...) phải được tách thành component tái sử dụng.
 
 ---
 

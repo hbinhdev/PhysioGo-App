@@ -1,13 +1,26 @@
-import React, { useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  BackHandler,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { AuthUser } from '../services/authApi';
 import { COLORS, SPACING } from '../theme/tokens';
 import { AvailabilityScreen } from './AvailabilityScreen';
+import { ExpertDetailScreen } from './ExpertDetailScreen';
 import { ExpertDashboardScreen } from './ExpertDashboardScreen';
 import { ExpertServicesScreen } from './ExpertServicesScreen';
 import { HomeScreen } from './HomeScreen';
 import { ProfileScreen } from './ProfileScreen';
+import {
+  DEFAULT_LOCATION,
+  type SelectedLocation,
+} from '../constants/locations';
+import type { BookingServiceMode } from '../services/expertsApi';
 
 export type MainTab =
   | 'HOME'
@@ -20,6 +33,7 @@ export type MainTab =
 interface MainAppShellProps {
   authUser: AuthUser | null;
   initialTab?: MainTab;
+  isVisible?: boolean;
   onLogout: () => void;
   onRequireAuth: () => void;
 }
@@ -85,6 +99,7 @@ const EXPERT_TABS: Array<{
 export function MainAppShell({
   authUser,
   initialTab,
+  isVisible = true,
   onLogout,
   onRequireAuth,
 }: MainAppShellProps) {
@@ -101,11 +116,46 @@ export function MainAppShell({
       : 'HOME';
 
   const [activeTab, setActiveTab] = useState<MainTab>(defaultTab);
+  const [lastBrowseTab, setLastBrowseTab] = useState<'HOME' | 'EXPERTS'>(
+    defaultTab === 'EXPERTS' ? 'EXPERTS' : 'HOME'
+  );
+  const [location, setLocation] = useState<SelectedLocation>(DEFAULT_LOCATION);
+  const [selectedExpert, setSelectedExpert] = useState<{
+    id: string;
+    serviceMode: BookingServiceMode;
+  } | null>(null);
   const visibleTabs = isExpert ? EXPERT_TABS : CLIENT_TABS;
+
+  useEffect(() => {
+    if (isExpert) {
+      setSelectedExpert(null);
+      setActiveTab((prev) =>
+        prev === 'SERVICES' || prev === 'AVAILABILITY' || prev === 'PROFILE'
+          ? prev
+          : 'EXPERT_HOME'
+      );
+    }
+  }, [isExpert]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !isVisible || isExpert || !selectedExpert) {
+      return;
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelectedExpert(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [isVisible, isExpert, selectedExpert]);
 
   return (
     <View style={styles.root}>
-      <View style={styles.body}>
+      <View
+        style={[
+          styles.body,
+          !isExpert && selectedExpert ? styles.hidden : null,
+        ]}
+      >
         {isExpert && authUser ? (
           activeTab === 'SERVICES' ? (
             <ExpertServicesScreen authUser={authUser} />
@@ -126,20 +176,60 @@ export function MainAppShell({
               onOpenProfile={() => setActiveTab('PROFILE')}
             />
           )
-        ) : activeTab === 'PROFILE' && authUser ? (
-          <ProfileScreen authUser={authUser} onLogout={onLogout} />
         ) : (
-          <HomeScreen
-            mode={activeTab === 'EXPERTS' ? 'EXPERTS' : 'HOME'}
-            authUser={authUser}
-            onOpenExpertsTab={() => setActiveTab('EXPERTS')}
-            onOpenProfileTab={() => setActiveTab('PROFILE')}
-            onRequireAuth={onRequireAuth}
-          />
+          <>
+            <View
+              style={[
+                styles.body,
+                activeTab === 'PROFILE' && authUser ? styles.hidden : null,
+              ]}
+            >
+              <HomeScreen
+                mode={
+                  activeTab === 'HOME' || activeTab === 'EXPERTS'
+                    ? activeTab
+                    : lastBrowseTab
+                }
+                authUser={authUser}
+                location={location}
+                onChangeLocation={setLocation}
+                onOpenExpertsTab={() => {
+                  setLastBrowseTab('EXPERTS');
+                  setActiveTab('EXPERTS');
+                }}
+                onOpenProfileTab={() => setActiveTab('PROFILE')}
+                onRequireAuth={onRequireAuth}
+                onSelectExpert={(expertId, context) =>
+                  setSelectedExpert({
+                    id: expertId,
+                    serviceMode: context.serviceMode,
+                  })
+                }
+              />
+            </View>
+            {activeTab === 'PROFILE' && authUser && (
+              <ProfileScreen authUser={authUser} onLogout={onLogout} />
+            )}
+          </>
         )}
       </View>
 
-      <View style={styles.tabBar}>
+      {!isExpert && selectedExpert && (
+        <View style={styles.detailOverlay}>
+          <ExpertDetailScreen
+            expertId={selectedExpert.id}
+            initialServiceMode={selectedExpert.serviceMode}
+            location={location}
+            onChangeLocation={setLocation}
+            isAuthenticated={Boolean(authUser)}
+            onRequireAuth={onRequireAuth}
+            onBack={() => setSelectedExpert(null)}
+          />
+        </View>
+      )}
+
+      {(!selectedExpert || isExpert) && (
+        <View style={styles.tabBar}>
         {visibleTabs.map((tab) => {
           const isActive = activeTab === tab.key;
           return (
@@ -149,6 +239,9 @@ export function MainAppShell({
                 if (tab.key === 'PROFILE' && !authUser) {
                   onRequireAuth();
                   return;
+                }
+                if (tab.key === 'HOME' || tab.key === 'EXPERTS') {
+                  setLastBrowseTab(tab.key);
                 }
                 setActiveTab(tab.key);
               }}
@@ -170,6 +263,7 @@ export function MainAppShell({
           );
         })}
       </View>
+      )}
     </View>
   );
 }
@@ -180,6 +274,12 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
   },
   body: {
+    flex: 1,
+  },
+  hidden: {
+    display: 'none',
+  },
+  detailOverlay: {
     flex: 1,
   },
   tabBar: {

@@ -62,6 +62,38 @@ export class ExpertProfile {
   @Column({ name: 'buffer_minutes', type: 'integer', default: 15 })
   bufferMinutes: number;
 
+  @Column({ name: 'base_lat', type: 'double precision', nullable: true })
+  baseLat: number | null;
+
+  @Column({ name: 'base_lng', type: 'double precision', nullable: true })
+  baseLng: number | null;
+
+  @Column({ name: 'base_address', type: 'text', nullable: true })
+  baseAddress: string | null;
+
+  @Column({ name: 'clinic_address', type: 'text', nullable: true })
+  clinicAddress: string | null;
+
+  @Column({
+    name: 'clinic_district',
+    type: 'varchar',
+    length: 120,
+    nullable: true,
+  })
+  clinicDistrict: string | null;
+
+  @Column({ type: 'varchar', length: 120, nullable: true })
+  district: string | null;
+
+  @Column({ name: 'free_travel_radius_km', type: 'integer', default: 3 })
+  freeTravelRadiusKm: number;
+
+  @Column({ name: 'rating_avg', type: 'numeric', precision: 3, scale: 2, default: 0 })
+  ratingAvg: string;
+
+  @Column({ name: 'rating_count', type: 'integer', default: 0 })
+  ratingCount: number;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

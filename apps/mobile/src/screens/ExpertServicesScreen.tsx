@@ -34,8 +34,8 @@ interface ExpertServicesScreenProps {
 }
 
 const SPECIALTY_LABELS: Record<SpecialtyTier, string> = {
-  STRETCHING: 'Giãn cơ & Thư giãn',
-  PHYSIOTHERAPY: 'Vật lý trị liệu',
+  STRETCHING: 'Giãn cơ',
+  PHYSIOTHERAPY: 'VLTL / Nắn chỉnh',
 };
 
 function formatVnd(amount: number): string {
@@ -55,6 +55,7 @@ export function ExpertServicesScreen({
 }: ExpertServicesScreenProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<ExpertServiceCatalogResponse | null>(
     null
   );
@@ -240,6 +241,8 @@ export function ExpertServicesScreen({
   };
 
   const handleToggleActive = async (pkg: ExpertServicePackage) => {
+    if (togglingId) return;
+    setTogglingId(pkg.id);
     try {
       const updated = await updateServicePackage(
         pkg.id,
@@ -262,10 +265,40 @@ export function ExpertServicesScreen({
           ? err.message
           : 'Không thể cập nhật trạng thái gói.'
       );
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const executeDelete = async (pkg: ExpertServicePackage) => {
+    try {
+      await deleteServicePackage(pkg.id, authUser.accessToken);
+      setCatalog((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.filter((i) => i.id !== pkg.id),
+            }
+          : prev
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : 'Không thể xóa gói dịch vụ.'
+      );
     }
   };
 
   const confirmDelete = (pkg: ExpertServicePackage) => {
+    if (Platform.OS === 'web') {
+      const win = globalThis as { confirm?: (msg: string) => boolean };
+      if (
+        typeof win.confirm === 'function' &&
+        win.confirm(`Bạn chắc chắn muốn xóa gói "${pkg.name}"?`)
+      ) {
+        void executeDelete(pkg);
+      }
+      return;
+    }
     Alert.alert(
       'Xóa gói dịch vụ',
       `Bạn chắc chắn muốn xóa gói "${pkg.name}"?`,
@@ -274,24 +307,8 @@ export function ExpertServicesScreen({
         {
           text: 'Xóa',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteServicePackage(pkg.id, authUser.accessToken);
-              setCatalog((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      items: prev.items.filter((i) => i.id !== pkg.id),
-                    }
-                  : prev
-              );
-            } catch (err) {
-              setError(
-                err instanceof ApiError
-                  ? err.message
-                  : 'Không thể xóa gói dịch vụ.'
-              );
-            }
+          onPress: () => {
+            void executeDelete(pkg);
           },
         },
       ]
@@ -409,7 +426,7 @@ export function ExpertServicesScreen({
                   </View>
                   <Switch
                     value={pkg.isActive}
-                    disabled={!isApproved}
+                    disabled={!isApproved || togglingId === pkg.id}
                     onValueChange={() => handleToggleActive(pkg)}
                     trackColor={{ false: COLORS.border, true: COLORS.primary }}
                     thumbColor={COLORS.white}
@@ -515,7 +532,12 @@ export function ExpertServicesScreen({
               <Text style={styles.modalTitle}>
                 {editingPkg ? 'Chỉnh sửa gói dịch vụ' : 'Tạo gói dịch vụ mới'}
               </Text>
-              <Pressable onPress={() => setModalVisible(false)}>
+              <Pressable
+                onPress={() => setModalVisible(false)}
+                hitSlop={8}
+                style={styles.modalCloseBtn}
+                accessibilityLabel="Đóng"
+              >
                 <Ionicons name="close" size={22} color={COLORS.textMuted} />
               </Pressable>
             </View>
@@ -644,7 +666,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: Platform.OS === 'ios' ? 56 : 40,
+    paddingTop: Platform.OS === 'web' ? 16 : Platform.OS === 'ios' ? 56 : 40,
     paddingHorizontal: SPACING.xl,
     paddingBottom: SPACING.md,
     borderBottomWidth: 1,
@@ -902,6 +924,14 @@ const styles = StyleSheet.create({
     fontSize: 16.5,
     fontWeight: '700',
     color: COLORS.textPrimary,
+  },
+  modalCloseBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: COLORS.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalBody: {
     padding: SPACING.xl,

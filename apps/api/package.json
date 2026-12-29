@@ -10,6 +10,7 @@
     "test:auth": "node test/auth.integration.mjs",
     "admin:create": "node dist/database/bootstrap-admin.js",
     "admin:seed": "node src/database/seed-admin.mjs",
+    "seed:experts": "node dist/database/seed-experts.js",
     "build": "nest build",
     "deploy": "nest deploy",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",

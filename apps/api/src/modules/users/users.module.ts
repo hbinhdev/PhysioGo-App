@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { User } from '../auth/entities/user.entity.js';
+import { ProvidersModule } from '../providers/providers.module.js';
 import { UploadsModule } from '../uploads/uploads.module.js';
 import { AuditLog } from './entities/audit-log.entity.js';
 import { ExpertAvailability } from './entities/expert-availability.entity.js';
@@ -13,6 +14,7 @@ import { UsersService } from './users.service.js';
 @Module({
   imports: [
     UploadsModule,
+    ProvidersModule,
     TypeOrmModule.forFeature([
       User,
       UserDevice,

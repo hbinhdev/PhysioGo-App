@@ -13,6 +13,11 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { AddressPickerModal } from '../components/AddressPickerModal';
+import {
+  DA_NANG_DISTRICTS,
+  type SelectedLocation,
+} from '../constants/locations';
 import {
   ApiError,
   getExpertAvailability,
@@ -69,6 +74,12 @@ function formatMoneyInput(raw: string): string {
     .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
+function formatTimeInput(raw: string): string {
+  const digits = raw.replace(/[^0-9]/g, '').slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+}
+
 export function AvailabilityScreen({
   authUser,
   onBack,
@@ -79,47 +90,76 @@ export function AvailabilityScreen({
   const [acceptsHome, setAcceptsHome] = useState(true);
   const [acceptsClinic, setAcceptsClinic] = useState(true);
   const [maxRadiusKm, setMaxRadiusKm] = useState('10');
+  const [freeTravelRadiusKm, setFreeTravelRadiusKm] = useState('3');
   const [extraKmFeeVnd, setExtraKmFeeVnd] = useState('15000');
   const [bufferMinutes, setBufferMinutes] = useState('15');
+  const [baseLat, setBaseLat] = useState<number | null>(null);
+  const [baseLng, setBaseLng] = useState<number | null>(null);
+  const [baseAddress, setBaseAddress] = useState<string>('');
+  const [baseSource, setBaseSource] =
+    useState<SelectedLocation['source']>('PRESET');
+  const [clinicAddress, setClinicAddress] = useState<string>('');
+  const [clinicDistrict, setClinicDistrict] = useState<string>('');
+  const [district, setDistrict] = useState<string>('');
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   const [weeklySlots, setWeeklySlots] = useState<WeeklyScheduleSlot[]>([]);
   const [expandedDay, setExpandedDay] = useState<number | null>(null);
 
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const hydrate = useCallback((cfg: ExpertAvailabilityConfig) => {
     setAcceptsHome(cfg.acceptsHome);
     setAcceptsClinic(cfg.acceptsClinic);
     setMaxRadiusKm(String(cfg.maxRadiusKm));
+    setFreeTravelRadiusKm(String(cfg.freeTravelRadiusKm ?? 3));
     setExtraKmFeeVnd(formatMoneyInput(String(cfg.extraKmFeeVnd)));
     setBufferMinutes(String(cfg.bufferMinutes));
+    setBaseLat(cfg.baseLat ?? null);
+    setBaseLng(cfg.baseLng ?? null);
+    setBaseAddress(cfg.baseAddress ?? '');
+    if (cfg.baseLat != null && cfg.baseLng != null) {
+      const matchesPreset = DA_NANG_DISTRICTS.some(
+        (loc) =>
+          loc.district === cfg.district &&
+          Math.abs(loc.lat - cfg.baseLat!) < 1e-4 &&
+          Math.abs(loc.lng - cfg.baseLng!) < 1e-4
+      );
+      setBaseSource(
+        matchesPreset ? 'PRESET' : cfg.district ? 'PLACES' : 'GPS'
+      );
+    } else {
+      setBaseSource('PRESET');
+    }
+    setClinicAddress(cfg.clinicAddress ?? '');
+    setClinicDistrict(cfg.clinicDistrict ?? '');
+    setDistrict(cfg.district ?? '');
     setWeeklySlots(cfg.weeklySlots);
+    setHydrated(true);
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const cfg = await getExpertAvailability(authUser.accessToken);
-        if (active) hydrate(cfg);
-      } catch (err) {
-        if (active) {
-          setError(
-            err instanceof ApiError
-              ? err.message
-              : 'Không thể tải cấu hình lịch làm việc.'
-          );
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
+  const loadAvailability = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const cfg = await getExpertAvailability(authUser.accessToken);
+      hydrate(cfg);
+    } catch (err) {
+      setLoadError(
+        err instanceof ApiError
+          ? err.message
+          : 'Không thể tải cấu hình lịch làm việc.'
+      );
+    } finally {
+      setLoading(false);
+    }
   }, [authUser.accessToken, hydrate]);
+
+  useEffect(() => {
+    void loadAvailability();
+  }, [loadAvailability]);
 
   const updateSlot = (
     dayOfWeek: number,
@@ -169,6 +209,14 @@ export function AvailabilityScreen({
       return;
     }
 
+    const freeKm = Number.parseInt(freeTravelRadiusKm, 10);
+    if (Number.isNaN(freeKm) || freeKm < 0 || freeKm > radius) {
+      setError(
+        `Số km miễn phí di chuyển phải từ 0 đến ${radius} km (không vượt quá bán kính tối đa).`
+      );
+      return;
+    }
+
     const fee = Number.parseInt(extraKmFeeVnd.replace(/[^0-9]/g, ''), 10);
     if (Number.isNaN(fee) || fee < 0 || fee > 500000) {
       setError('Phí vượt km phải từ 0 đến 500.000đ.');
@@ -203,8 +251,15 @@ export function AvailabilityScreen({
           acceptsHome,
           acceptsClinic,
           maxRadiusKm: radius,
+          freeTravelRadiusKm: freeKm,
           extraKmFeeVnd: fee,
           bufferMinutes: buffer,
+          baseLat,
+          baseLng,
+          baseAddress: baseAddress.trim() || null,
+          clinicAddress: clinicAddress.trim() || null,
+          clinicDistrict: clinicDistrict.trim() || null,
+          district: district.trim() || null,
           weeklySlots,
         },
         authUser.accessToken
@@ -244,6 +299,22 @@ export function AvailabilityScreen({
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color={COLORS.primary} />
           <Text style={styles.loadingText}>Đang tải cấu hình...</Text>
+        </View>
+      ) : !hydrated && loadError ? (
+        <View style={styles.centerBox}>
+          <Ionicons
+            name="cloud-offline-outline"
+            size={36}
+            color={COLORS.danger}
+          />
+          <Text style={styles.errorStateTitle}>Không tải được cấu hình</Text>
+          <Text style={styles.errorStateText}>{loadError}</Text>
+          <Pressable
+            onPress={() => void loadAvailability()}
+            style={styles.retryBtn}
+          >
+            <Text style={styles.retryBtnText}>Thử lại</Text>
+          </Pressable>
         </View>
       ) : (
         <ScrollView
@@ -305,6 +376,102 @@ export function AvailabilityScreen({
             </View>
           </View>
 
+          {/* Base Location & Clinic Address */}
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Vị trí gốc & Địa chỉ phòng khám</Text>
+
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Khu vực / tọa độ xuất phát</Text>
+              <Pressable
+                onPress={() => setLocationPickerOpen(true)}
+                style={styles.locationPickerBtn}
+              >
+                <Ionicons
+                  name="location-outline"
+                  size={18}
+                  color={COLORS.primary}
+                />
+                <Text
+                  style={[
+                    styles.locationPickerText,
+                    baseLat == null && styles.locationPlaceholder,
+                  ]}
+                  numberOfLines={2}
+                >
+                  {baseLat != null && baseLng != null
+                    ? baseAddress || district || `${baseLat.toFixed(4)}, ${baseLng.toFixed(4)}`
+                    : 'Chọn quận/huyện hoặc vị trí GPS gốc'}
+                </Text>
+                <Ionicons
+                  name="chevron-forward"
+                  size={16}
+                  color={COLORS.textMuted}
+                />
+              </Pressable>
+              {acceptsHome && (baseLat == null || baseLng == null) && (
+                <Text style={styles.warningHint}>
+                  Bạn đang bật nhận khách Tại nhà nhưng chưa chọn tọa độ gốc — hồ sơ sẽ chưa hiển thị ở tìm kiếm Tại nhà.
+                </Text>
+              )}
+            </View>
+
+            {acceptsClinic && (
+              <>
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.label}>Quận / huyện phòng khám</Text>
+                  <View style={styles.chipWrap}>
+                    {DA_NANG_DISTRICTS.map((loc) => {
+                      const active = clinicDistrict === loc.district;
+                      return (
+                        <Pressable
+                          key={loc.district}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          onPress={() => {
+                            setSuccessMsg(null);
+                            setClinicDistrict(
+                              active ? '' : (loc.district ?? '')
+                            );
+                          }}
+                          style={[
+                            styles.districtChip,
+                            active && styles.districtChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.districtChipText,
+                              active && styles.districtChipTextActive,
+                            ]}
+                          >
+                            {(loc.district ?? loc.label).replace(', Đà Nẵng', '')}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  {!clinicDistrict.trim() && (
+                    <Text style={styles.warningHint}>
+                      Chọn quận/huyện phòng khám để khách dễ tìm thấy bạn khi lọc dịch vụ Tại phòng.
+                    </Text>
+                  )}
+                </View>
+
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.label}>Địa chỉ phòng khám công khai</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={clinicAddress}
+                    onChangeText={setClinicAddress}
+                    placeholder="VD: 112 Nguyễn Văn Linh, Hải Châu, Đà Nẵng"
+                    placeholderTextColor={COLORS.textPlaceholder}
+                    maxLength={300}
+                  />
+                </View>
+              </>
+            )}
+          </View>
+
           {/* Home Radius & Buffer */}
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Bán kính & Thời gian đệm</Text>
@@ -317,6 +484,20 @@ export function AvailabilityScreen({
                 value={maxRadiusKm}
                 onChangeText={(v) => setMaxRadiusKm(v.replace(/[^0-9]/g, ''))}
                 placeholder="Nhập số km (1 – 50)"
+                placeholderTextColor={COLORS.textPlaceholder}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Số km miễn phí di chuyển đầu tiên</Text>
+              <TextInput
+                style={styles.input}
+                keyboardType="number-pad"
+                value={freeTravelRadiusKm}
+                onChangeText={(v) =>
+                  setFreeTravelRadiusKm(v.replace(/[^0-9]/g, ''))
+                }
+                placeholder="Nhập số km miễn phí (VD: 3)"
                 placeholderTextColor={COLORS.textPlaceholder}
               />
             </View>
@@ -417,9 +598,12 @@ export function AvailabilityScreen({
                           <Text style={styles.timeLabel}>Bắt đầu</Text>
                           <TextInput
                             style={styles.timeInput}
+                            keyboardType="numbers-and-punctuation"
                             value={slot.startTime}
                             onChangeText={(v) =>
-                              updateSlot(slot.dayOfWeek, { startTime: v })
+                              updateSlot(slot.dayOfWeek, {
+                                startTime: formatTimeInput(v),
+                              })
                             }
                             placeholder="08:00"
                             maxLength={5}
@@ -430,9 +614,12 @@ export function AvailabilityScreen({
                           <Text style={styles.timeLabel}>Kết thúc</Text>
                           <TextInput
                             style={styles.timeInput}
+                            keyboardType="numbers-and-punctuation"
                             value={slot.endTime}
                             onChangeText={(v) =>
-                              updateSlot(slot.dayOfWeek, { endTime: v })
+                              updateSlot(slot.dayOfWeek, {
+                                endTime: formatTimeInput(v),
+                              })
                             }
                             placeholder="17:30"
                             maxLength={5}
@@ -521,7 +708,7 @@ export function AvailabilityScreen({
         </ScrollView>
       )}
 
-      {!loading && (
+      {!loading && hydrated && (
         <View style={styles.bottomBar}>
           <Pressable
             onPress={handleSave}
@@ -547,6 +734,30 @@ export function AvailabilityScreen({
           </Pressable>
         </View>
       )}
+      <AddressPickerModal
+        visible={locationPickerOpen}
+        title="Chọn vị trí xuất phát / khu vực gốc"
+        currentLocation={
+          baseLat != null && baseLng != null
+            ? ({
+                label: baseAddress || district || 'Vị trí đã chọn',
+                district: district || null,
+                lat: baseLat,
+                lng: baseLng,
+                source: baseSource,
+              } satisfies SelectedLocation)
+            : null
+        }
+        onSelect={(loc) => {
+          setSuccessMsg(null);
+          setBaseLat(loc.lat);
+          setBaseLng(loc.lng);
+          setBaseAddress(loc.label);
+          setBaseSource(loc.source);
+          setDistrict(loc.district ?? '');
+        }}
+        onClose={() => setLocationPickerOpen(false)}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -560,24 +771,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: Platform.OS === 'ios' ? 56 : 40,
+    paddingTop: Platform.OS === 'web' ? 16 : Platform.OS === 'ios' ? 56 : 40,
     paddingHorizontal: SPACING.xl,
     paddingBottom: SPACING.md,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.surfaceTrack,
   },
   iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   iconSpacer: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
   },
   topTitle: {
     fontSize: 18,
@@ -593,6 +804,32 @@ const styles = StyleSheet.create({
   loadingText: {
     fontSize: 14,
     color: COLORS.textMuted,
+  },
+  errorStateTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    marginTop: 4,
+  },
+  errorStateText: {
+    fontSize: 13.5,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    paddingHorizontal: SPACING.xl,
+  },
+  retryBtn: {
+    marginTop: SPACING.sm,
+    paddingHorizontal: SPACING.xl,
+    height: 44,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.white,
   },
   scrollContent: {
     paddingHorizontal: SPACING.xl,
@@ -774,12 +1011,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   presetBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: RADII.sm,
     backgroundColor: COLORS.surfaceMuted,
     borderWidth: 1,
     borderColor: 'transparent',
+    justifyContent: 'center',
   },
   presetBtnActive: {
     backgroundColor: COLORS.primarySoft,
@@ -817,7 +1056,7 @@ const styles = StyleSheet.create({
   },
   modeThumb: {
     flex: 1,
-    height: 34,
+    minHeight: 44,
     borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
@@ -858,6 +1097,62 @@ const styles = StyleSheet.create({
   },
   btnPressed: {
     opacity: 0.9,
+  },
+  locationPickerBtn: {
+    minHeight: 46,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceMuted,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  locationPickerText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  locationPlaceholder: {
+    color: COLORS.textPlaceholder,
+    fontWeight: '500',
+  },
+  warningHint: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.danger,
+    fontWeight: '500',
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+  },
+  districtChip: {
+    minHeight: 44,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 8,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceMuted,
+    justifyContent: 'center',
+  },
+  districtChipActive: {
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+  },
+  districtChipText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  districtChipTextActive: {
+    color: COLORS.primaryDark,
+    fontWeight: '700',
   },
   primaryBtnText: {
     fontSize: 15.5,

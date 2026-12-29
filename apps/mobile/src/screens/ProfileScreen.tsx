@@ -113,6 +113,9 @@ export function ProfileScreen({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrentPwd, setShowCurrentPwd] = useState(false);
+  const [showNewPwd, setShowNewPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
@@ -445,6 +448,23 @@ export function ProfileScreen({
   const badge = profile?.expertProfile
     ? VERIFICATION_BADGE[profile.expertProfile.verificationStatus]
     : null;
+  const hasKycChanges = (() => {
+    const ep = profile?.expertProfile;
+    if (!ep || ep.verificationStatus !== 'APPROVED') return false;
+    if (idFrontFile || idBackFile) return true;
+    const origCreds = ep.credentials
+      .map((c) => `${c.title.trim()}\0${(c.fileKey ?? '').trim()}`)
+      .sort()
+      .join('\n');
+    const nextCreds = editableCreds
+      .map(
+        (c) =>
+          `${c.title.trim()}\0${c.file ? '__NEW_FILE__' : (c.fileKey ?? '').trim()}`
+      )
+      .sort()
+      .join('\n');
+    return origCreds !== nextCreds;
+  })();
 
   return (
     <KeyboardAvoidingView
@@ -620,7 +640,17 @@ export function ProfileScreen({
 
           {error && (
             <View style={styles.errorBanner}>
-              <Text style={styles.errorBannerText}>{error}</Text>
+              <View style={{ flex: 1, gap: 8 }}>
+                <Text style={styles.errorBannerText}>{error}</Text>
+                {!profile && (
+                  <Pressable
+                    onPress={() => void fetchProfile()}
+                    style={styles.inlineRetryBtn}
+                  >
+                    <Text style={styles.inlineRetryText}>Thử lại</Text>
+                  </Pressable>
+                )}
+              </View>
             </View>
           )}
 
@@ -849,8 +879,8 @@ export function ProfileScreen({
                     <View style={styles.readOnlyBox}>
                       <Text style={styles.readOnlyText}>
                         {profile.expertProfile.specialtyTier === 'PHYSIOTHERAPY'
-                          ? 'Vật lý trị liệu & Nắn chỉnh'
-                          : 'Giãn cơ & Phục hồi thể thao'}
+                          ? 'VLTL / Nắn chỉnh'
+                          : 'Giãn cơ'}
                       </Text>
                     </View>
                   </View>
@@ -1093,30 +1123,72 @@ export function ProfileScreen({
                     <Text style={styles.errorBannerText}>{passwordError}</Text>
                   </View>
                 )}
-                <TextInput
-                  style={styles.input}
-                  placeholder="Mật khẩu hiện tại"
-                  placeholderTextColor={COLORS.textPlaceholder}
-                  secureTextEntry
-                  value={currentPassword}
-                  onChangeText={setCurrentPassword}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Mật khẩu mới (tối thiểu 12 ký tự)"
-                  placeholderTextColor={COLORS.textPlaceholder}
-                  secureTextEntry
-                  value={newPassword}
-                  onChangeText={setNewPassword}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Xác nhận mật khẩu mới"
-                  placeholderTextColor={COLORS.textPlaceholder}
-                  secureTextEntry
-                  value={confirmPassword}
-                  onChangeText={setConfirmPassword}
-                />
+                <Text style={styles.pwdPolicyHint}>
+                  Mật khẩu mới cần tối thiểu 12 ký tự để tăng cường bảo mật tài khoản.
+                </Text>
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={styles.innerInput}
+                    placeholder="Mật khẩu hiện tại"
+                    placeholderTextColor={COLORS.textPlaceholder}
+                    secureTextEntry={!showCurrentPwd}
+                    value={currentPassword}
+                    onChangeText={setCurrentPassword}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowCurrentPwd((p) => !p)}
+                    hitSlop={8}
+                    accessibilityLabel="Ẩn hoặc hiện mật khẩu hiện tại"
+                  >
+                    <Ionicons
+                      name={showCurrentPwd ? 'eye-off-outline' : 'eye-outline'}
+                      size={19}
+                      color={COLORS.textMuted}
+                    />
+                  </TouchableOpacity>
+                </View>
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={styles.innerInput}
+                    placeholder="Mật khẩu mới (tối thiểu 12 ký tự)"
+                    placeholderTextColor={COLORS.textPlaceholder}
+                    secureTextEntry={!showNewPwd}
+                    value={newPassword}
+                    onChangeText={setNewPassword}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowNewPwd((p) => !p)}
+                    hitSlop={8}
+                    accessibilityLabel="Ẩn hoặc hiện mật khẩu mới"
+                  >
+                    <Ionicons
+                      name={showNewPwd ? 'eye-off-outline' : 'eye-outline'}
+                      size={19}
+                      color={COLORS.textMuted}
+                    />
+                  </TouchableOpacity>
+                </View>
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={styles.innerInput}
+                    placeholder="Xác nhận mật khẩu mới"
+                    placeholderTextColor={COLORS.textPlaceholder}
+                    secureTextEntry={!showConfirmPwd}
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowConfirmPwd((p) => !p)}
+                    hitSlop={8}
+                    accessibilityLabel="Ẩn hoặc hiện xác nhận mật khẩu"
+                  >
+                    <Ionicons
+                      name={showConfirmPwd ? 'eye-off-outline' : 'eye-outline'}
+                      size={19}
+                      color={COLORS.textMuted}
+                    />
+                  </TouchableOpacity>
+                </View>
                 <Pressable
                   onPress={handleChangePassword}
                   disabled={changingPassword}
@@ -1151,6 +1223,18 @@ export function ProfileScreen({
 
       {!loading && (
         <View style={styles.bottomBar}>
+          {hasKycChanges && (
+            <View style={styles.kycWarnBanner}>
+              <Ionicons
+                name="warning-outline"
+                size={16}
+                color={COLORS.warningText}
+              />
+              <Text style={styles.kycWarnText}>
+                Bạn đã thay đổi CCCD hoặc bằng cấp — sau khi lưu, hồ sơ sẽ tạm chuyển về &quot;Chờ duyệt&quot; để Admin xác minh lại.
+              </Text>
+            </View>
+          )}
           <Pressable
             onPress={handleSave}
             disabled={saving}
@@ -1188,12 +1272,47 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: Platform.OS === 'ios' ? 56 : 40,
+    paddingTop: Platform.OS === 'web' ? 16 : Platform.OS === 'ios' ? 56 : 40,
     paddingHorizontal: SPACING.xl,
     paddingBottom: SPACING.md,
     backgroundColor: COLORS.surface,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.surfaceTrack,
+  },
+  inlineRetryBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 8,
+    borderRadius: RADII.sm,
+    backgroundColor: COLORS.danger,
+  },
+  inlineRetryText: {
+    color: COLORS.white,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  pwdPolicyHint: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.textMuted,
+  },
+  kycWarnBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: SPACING.sm + 2,
+    marginBottom: SPACING.sm,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.warningBg,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  kycWarnText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.warningText,
+    fontWeight: '600',
   },
   iconBtn: {
     width: 38,

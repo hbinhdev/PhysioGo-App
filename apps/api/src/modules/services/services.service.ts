@@ -11,6 +11,7 @@ import type {
   ExpertServicePackage,
 } from '@app/shared';
 import { Role } from '../auth/entities/user.entity.js';
+import { hasEligibleExpertApproval } from '../providers/expert-approval.js';
 import { ExpertProfile } from '../users/entities/expert-profile.entity.js';
 import {
   CreateServicePackageDto,
@@ -61,6 +62,16 @@ export class ServicesService {
     if (profile.verificationStatus !== 'APPROVED') {
       throw new ForbiddenException(
         'Hồ sơ chuyên gia cần được Admin phê duyệt trước khi tạo hoặc chỉnh sửa gói dịch vụ.',
+      );
+    }
+    const eligible = await hasEligibleExpertApproval(
+      this.expertProfileRepo.manager,
+      userId,
+      profile.specialtyTier,
+    );
+    if (!eligible) {
+      throw new ForbiddenException(
+        'Hồ sơ chuyên gia chưa còn hiệu lực phê duyệt hoặc lệch chuyên môn được cấp phép.',
       );
     }
     return profile;
@@ -164,8 +175,10 @@ export class ServicesService {
     }
 
     if (
-      dto.specialtyTier !== undefined &&
-      dto.specialtyTier !== profile.specialtyTier
+      (dto.specialtyTier !== undefined &&
+        dto.specialtyTier !== profile.specialtyTier) ||
+      (existing.specialtyTier !== profile.specialtyTier &&
+        (dto.isActive ?? existing.isActive))
     ) {
       throw new ForbiddenException(
         'Bạn chỉ được chọn nhóm chuyên môn đã được Admin cấp phép.',
@@ -234,4 +247,3 @@ export class ServicesService {
     return { deleted: true, id: packageId };
   }
 }
-

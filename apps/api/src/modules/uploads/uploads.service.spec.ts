@@ -121,12 +121,12 @@ describe('UploadsService', () => {
       bucket: 'demo-cloud',
       isPrivate: true,
       uploadUrl: 'https://api.cloudinary.com/v1_1/demo-cloud/auto/upload',
+      fields: {
+        type: 'authenticated',
+        folder: 'physiogo/private/id_card_front/u-1',
+        signature: expect.stringMatching(/^[a-f0-9]{40}$/),
+      },
     });
-    expect('fields' in res && res.fields.type).toBe('authenticated');
-    expect('fields' in res && res.fields.folder).toBe(
-      'physiogo/private/id_card_front/u-1',
-    );
-    expect('fields' in res && res.fields.signature).toMatch(/^[a-f0-9]{40}$/);
   });
 
   it('generates public Cloudinary upload for avatar', async () => {
@@ -140,7 +140,7 @@ describe('UploadsService', () => {
     expect(res).toMatchObject({
       provider: 'cloudinary',
       isPrivate: false,
+      fields: { type: 'upload' },
     });
-    expect('fields' in res && res.fields.type).toBe('upload');
   });
 });

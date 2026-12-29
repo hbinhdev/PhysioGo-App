@@ -21,7 +21,6 @@ import {
 import type {
   ExpertAvailabilityConfig,
   UserProfileResponse,
-  WeeklyScheduleSlot,
 } from '@app/shared';
 import { LoginOtp } from '../auth/entities/otp.entity.js';
 import { Session } from '../auth/entities/session.entity.js';
@@ -31,6 +30,11 @@ import {
   UserStatus,
   effectiveStatus,
 } from '../auth/entities/user.entity.js';
+import { Application } from '../providers/entities/provider-applications.entity.js';
+import { Specialty } from '../providers/entities/specialties.entity.js';
+import { SPECIALTY_NAMES_BY_TIER } from '../providers/expert-approval.js';
+import { ReviewService } from '../providers/review.service.js';
+import { ExpertServicePackageEntity } from '../services/entities/expert-service-package.entity.js';
 import { UploadsService } from '../uploads/uploads.service.js';
 import type {
   AuditQuery,
@@ -41,6 +45,7 @@ import type {
 import type { UpdateAvailabilityDto } from './dto/availability.dto.js';
 import type { CompleteProfileDto } from './dto/complete-profile.dto.js';
 import type { RegisterDeviceDto } from './dto/register-device.dto.js';
+import { DEFAULT_WEEKLY_SLOTS } from './default-weekly-slots.js';
 import { AuditLog } from './entities/audit-log.entity.js';
 import { ExpertAvailability } from './entities/expert-availability.entity.js';
 import { ExpertCredential } from './entities/expert-credential.entity.js';
@@ -85,15 +90,17 @@ async function page<T extends ObjectLiteral, R>(
 
 const statusSql = `CASE WHEN u.status='SUSPENDED' AND u."suspendedUntil" <= now() THEN 'ACTIVE' ELSE u.status END`;
 
-const DEFAULT_WEEKLY_SLOTS: WeeklyScheduleSlot[] = [1, 2, 3, 4, 5, 6, 0].map(
-  (dayOfWeek) => ({
-    dayOfWeek,
-    enabled: dayOfWeek !== 0,
-    startTime: '08:00',
-    endTime: '17:30',
-    serviceMode: 'BOTH',
-  }),
-);
+function assertCoordinatePair(lat?: number | null, lng?: number | null): void {
+  if (lat === undefined && lng === undefined) return;
+  if (lat === null && lng === null) return;
+  const hasLat = typeof lat === 'number' && Number.isFinite(lat);
+  const hasLng = typeof lng === 'number' && Number.isFinite(lng);
+  if (hasLat !== hasLng || (!hasLat && !hasLng)) {
+    throw new BadRequestException(
+      'Vui lòng cung cấp đồng thời cả vĩ độ (baseLat) và kinh độ (baseLng).',
+    );
+  }
+}
 
 @Injectable()
 export class UsersService {
@@ -107,6 +114,7 @@ export class UsersService {
     private readonly expertProfilesRepo: Repository<ExpertProfile>,
     @InjectRepository(ExpertCredential)
     private readonly expertCredentialsRepo: Repository<ExpertCredential>,
+    private readonly reviews: ReviewService,
     @Optional()
     private readonly uploadsService?: UploadsService,
   ) {}
@@ -153,6 +161,12 @@ export class UsersService {
         'Expert profile details are required for EXPERT accounts',
       );
     }
+    if (role === Role.Expert && dto.expertProfile) {
+      assertCoordinatePair(
+        dto.expertProfile.baseLat,
+        dto.expertProfile.baseLng,
+      );
+    }
     if (
       role === Role.Client &&
       (!dto.district || dto.district.trim().length < 2)
@@ -161,17 +175,53 @@ export class UsersService {
     }
 
     return this.db.transaction(async (tx) => {
-      const user = await tx.findOne(User, { where: { id: userId } });
+      const application =
+        role === Role.Expert
+          ? await this.reviews.lockProfileReview(tx, userId)
+          : null;
+      const user = await tx.findOne(User, {
+        where: { id: userId },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!user) throw new NotFoundException('User not found');
 
       user.fullName = dto.fullName.trim();
       user.phone = dto.phone.trim();
       user.gender = dto.gender;
       if (dto.avatarUrl !== undefined) {
-        user.avatarUrl = dto.avatarUrl.trim() || null;
+        const trimmedAvatarUrl = dto.avatarUrl.trim();
+        if (/(^|\/)private(\/|$)/i.test(trimmedAvatarUrl)) {
+          throw new BadRequestException(
+            'Ảnh đại diện không được sử dụng đường dẫn tài liệu riêng tư.',
+          );
+        }
+        if (trimmedAvatarUrl) {
+          if (/^[a-z][a-z0-9+.-]*:/i.test(trimmedAvatarUrl)) {
+            let parsedUrl: URL | null = null;
+            try {
+              parsedUrl = new URL(trimmedAvatarUrl);
+            } catch {
+              parsedUrl = null;
+            }
+            if (
+              !parsedUrl ||
+              (parsedUrl.protocol !== 'http:' &&
+                parsedUrl.protocol !== 'https:')
+            ) {
+              throw new BadRequestException(
+                'Đường dẫn ảnh đại diện phải là http(s) hoặc khóa lưu trữ công khai hợp lệ.',
+              );
+            }
+          }
+        }
+        user.avatarUrl = trimmedAvatarUrl || null;
       }
-      user.district = dto.district?.trim() || null;
-      user.careGoals = dto.careGoals ?? [];
+      if (dto.district !== undefined) {
+        user.district = dto.district.trim() || null;
+      }
+      if (dto.careGoals !== undefined) {
+        user.careGoals = dto.careGoals;
+      }
       user.profileCompleted = true;
       await tx.save(User, user);
 
@@ -180,6 +230,85 @@ export class UsersService {
 
       if (role === Role.Expert && dto.expertProfile) {
         const ep = dto.expertProfile;
+        const existingExpert = await tx.findOne(ExpertProfile, {
+          where: { userId },
+        });
+        let kycChanged = true;
+        const needsReview =
+          application &&
+          ['APPROVED', 'IN_REVIEW', 'PENDING'].includes(application.status);
+        if (
+          existingExpert &&
+          (existingExpert.verificationStatus === 'APPROVED' || needsReview)
+        ) {
+          const existingCreds = await tx.find(ExpertCredential, {
+            where: { expertProfileId: existingExpert.id },
+          });
+          const normalizeCreds = (
+            items: Array<{ title: string; fileKey?: string | null }>,
+          ) =>
+            items
+              .map((c) => `${c.title.trim()}\0${(c.fileKey ?? '').trim()}`)
+              .sort()
+              .join('\n');
+          kycChanged =
+            existingExpert.specialtyTier !== ep.specialtyTier ||
+            existingExpert.idCardNumber.trim() !== ep.idCardNumber.trim() ||
+            existingExpert.idCardFrontKey.trim() !== ep.idCardFrontKey.trim() ||
+            existingExpert.idCardBackKey.trim() !== ep.idCardBackKey.trim() ||
+            normalizeCreds(existingCreds) !== normalizeCreds(ep.credentials);
+        }
+        if (kycChanged && application && needsReview) {
+          await this.reviews.reopenForKyc(tx, userId, application);
+        }
+        if (
+          existingExpert?.specialtyTier &&
+          existingExpert.specialtyTier !== ep.specialtyTier
+        ) {
+          await tx.update(
+            ExpertServicePackageEntity,
+            {
+              userId,
+              specialtyTier: existingExpert.specialtyTier,
+              isActive: true,
+            },
+            { isActive: false },
+          );
+          if (application) {
+            const targetSpecialtyName =
+              SPECIALTY_NAMES_BY_TIER[ep.specialtyTier][0];
+            const matchingSpecialty = await tx.findOneBy(Specialty, {
+              name: targetSpecialtyName,
+            });
+            if (matchingSpecialty) {
+              await tx.update(Application, application.id, {
+                requested: [matchingSpecialty.id],
+                approved: [],
+              });
+            }
+          }
+        }
+        const nextVerificationStatus =
+          existingExpert?.verificationStatus === 'APPROVED' && !kycChanged
+            ? 'APPROVED'
+            : 'PENDING';
+
+        const locationPatch = {
+          ...(ep.baseLat !== undefined ? { baseLat: ep.baseLat } : {}),
+          ...(ep.baseLng !== undefined ? { baseLng: ep.baseLng } : {}),
+          ...(ep.baseAddress !== undefined
+            ? { baseAddress: ep.baseAddress.trim() || null }
+            : {}),
+          ...(ep.clinicAddress !== undefined
+            ? { clinicAddress: ep.clinicAddress.trim() || null }
+            : {}),
+          ...(ep.clinicDistrict !== undefined
+            ? { clinicDistrict: ep.clinicDistrict.trim() || null }
+            : {}),
+          ...(ep.district !== undefined
+            ? { district: ep.district.trim() || null }
+            : {}),
+        };
         await tx.upsert(
           ExpertProfile,
           {
@@ -187,11 +316,14 @@ export class UsersService {
             specialtyTier: ep.specialtyTier,
             yearsOfExperience: ep.yearsOfExperience,
             serviceMode: ep.serviceMode,
+            acceptsHome: ep.serviceMode !== 'CLINIC',
+            acceptsClinic: ep.serviceMode !== 'HOME',
             idCardNumber: ep.idCardNumber.trim(),
             idCardFrontKey: ep.idCardFrontKey.trim(),
             idCardBackKey: ep.idCardBackKey.trim(),
             bio: ep.bio?.trim() || null,
-            verificationStatus: 'PENDING',
+            ...locationPatch,
+            verificationStatus: nextVerificationStatus,
           },
           ['userId'],
         );
@@ -252,6 +384,12 @@ export class UsersService {
                 expertProfile.idCardBackKey,
               ) ?? null,
             bio: expertProfile.bio ?? undefined,
+            baseLat: expertProfile.baseLat ?? undefined,
+            baseLng: expertProfile.baseLng ?? undefined,
+            baseAddress: expertProfile.baseAddress ?? undefined,
+            clinicAddress: expertProfile.clinicAddress ?? undefined,
+            clinicDistrict: expertProfile.clinicDistrict ?? undefined,
+            district: expertProfile.district ?? undefined,
             verificationStatus: expertProfile.verificationStatus,
             credentials: credentials.map((c) => ({
               id: c.id,
@@ -305,8 +443,15 @@ export class UsersService {
       acceptsHome: profile?.acceptsHome ?? true,
       acceptsClinic: profile?.acceptsClinic ?? true,
       maxRadiusKm: profile?.maxRadiusKm ?? 10,
+      freeTravelRadiusKm: profile?.freeTravelRadiusKm ?? 3,
       extraKmFeeVnd: profile?.extraKmFeeVnd ?? 15000,
       bufferMinutes: profile?.bufferMinutes ?? 15,
+      baseLat: profile?.baseLat ?? null,
+      baseLng: profile?.baseLng ?? null,
+      baseAddress: profile?.baseAddress ?? null,
+      clinicAddress: profile?.clinicAddress ?? null,
+      clinicDistrict: profile?.clinicDistrict ?? null,
+      district: profile?.district ?? null,
       weeklySlots,
     };
   }
@@ -317,6 +462,7 @@ export class UsersService {
     dto: UpdateAvailabilityDto,
   ): Promise<ExpertAvailabilityConfig> {
     this.assertExpertRole(role);
+    assertCoordinatePair(dto.baseLat, dto.baseLng);
 
     if (!dto.acceptsHome && !dto.acceptsClinic) {
       throw new BadRequestException(
@@ -331,9 +477,7 @@ export class UsersService {
       }
       seenDays.add(slot.dayOfWeek);
       if (slot.enabled && slot.startTime >= slot.endTime) {
-        throw new BadRequestException(
-          'Giờ kết thúc phải lớn hơn giờ bắt đầu.',
-        );
+        throw new BadRequestException('Giờ kết thúc phải lớn hơn giờ bắt đầu.');
       }
     }
 
@@ -352,6 +496,34 @@ export class UsersService {
         );
       }
 
+      const nextFreeTravelRadius =
+        dto.freeTravelRadiusKm !== undefined
+          ? Math.min(dto.freeTravelRadiusKm, dto.maxRadiusKm)
+          : typeof profile.freeTravelRadiusKm === 'number' &&
+              profile.freeTravelRadiusKm > dto.maxRadiusKm
+            ? dto.maxRadiusKm
+            : undefined;
+
+      const locationPatch = {
+        ...(nextFreeTravelRadius !== undefined
+          ? { freeTravelRadiusKm: nextFreeTravelRadius }
+          : {}),
+        ...(dto.baseLat !== undefined ? { baseLat: dto.baseLat } : {}),
+        ...(dto.baseLng !== undefined ? { baseLng: dto.baseLng } : {}),
+        ...(dto.baseAddress !== undefined
+          ? { baseAddress: dto.baseAddress?.trim() || null }
+          : {}),
+        ...(dto.clinicAddress !== undefined
+          ? { clinicAddress: dto.clinicAddress?.trim() || null }
+          : {}),
+        ...(dto.clinicDistrict !== undefined
+          ? { clinicDistrict: dto.clinicDistrict?.trim() || null }
+          : {}),
+        ...(dto.district !== undefined
+          ? { district: dto.district?.trim() || null }
+          : {}),
+      };
+
       await tx.update(
         ExpertProfile,
         { userId },
@@ -362,6 +534,7 @@ export class UsersService {
           extraKmFeeVnd: dto.extraKmFeeVnd,
           bufferMinutes: dto.bufferMinutes,
           serviceMode: derivedMode,
+          ...locationPatch,
         },
       );
 
@@ -537,6 +710,7 @@ export class UsersService {
         await tx.update(User, user.id, {
           status: user.status,
           suspendedUntil: user.suspendedUntil,
+          active: user.status === UserStatus.Active,
         });
       await tx.delete(LoginOtp, { userId: user.id });
       const removed = await tx.delete(Session, { userId: user.id });

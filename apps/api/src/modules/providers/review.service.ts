@@ -13,8 +13,14 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, In } from 'typeorm';
+import { DataSource, type EntityManager, In } from 'typeorm';
 import { AuditLog } from '../users/entities/audit-log.entity.js';
+import { ExpertProfile } from '../users/entities/expert-profile.entity.js';
+import {
+  approvedSpecialtiesMatchTier,
+  isDocumentExpired,
+  requiredDocumentKindsForProviderType,
+} from './expert-approval.js';
 import { ProvidersService } from './providers.service.js';
 import type {
   EvidenceFile,
@@ -155,14 +161,52 @@ export class ReviewService {
     for (const key of retired) await this.cleanup(key);
     return result;
   }
+  // Acquire the same locks in the same order as admin decisions, before the
+  // profile writer locks the user. A resume must never restore stale KYC.
+  async lockProfileReview(tx: EntityManager, userId: string) {
+    const provider = await tx.findOneBy(Provider, { userId });
+    if (!provider) return null;
+    const application = await tx.findOneOrFail(Application, {
+      where: { providerId: provider.id },
+      lock: { mode: 'pessimistic_write' },
+    });
+    await tx.findOneOrFail(Provider, {
+      where: { id: provider.id },
+      lock: { mode: 'pessimistic_write' },
+    });
+    return application;
+  }
+
+  async reopenForKyc(
+    tx: EntityManager,
+    userId: string,
+    application: Application,
+  ) {
+    await this.persist(
+      userId,
+      application.id,
+      {
+        action: 'REOPEN',
+        data: {
+          version: application.version,
+          reason: 'Thông tin xác minh chuyên gia đã thay đổi',
+        },
+      },
+      [],
+      [],
+      tx,
+    );
+  }
+
   private async persist(
     actorId: string,
     id: string,
     c: Command,
     keys: (string | null)[],
     retired: string[],
+    kycTransaction?: EntityManager,
   ) {
-    return this.db.transaction(async (tx) => {
+    return (kycTransaction ?? this.db).transaction(async (tx) => {
       const a = await tx.findOne(Application, {
         where: { id },
         lock: { mode: 'pessimistic_write' },
@@ -196,15 +240,14 @@ export class ReviewService {
         });
       };
       const previousStatus = a.status;
-      const required =
-        p.type === 'BUSINESS'
-          ? ['BUSINESS_LICENSE']
-          : ['IDENTITY_FRONT', 'IDENTITY_BACK'];
+      const required = requiredDocumentKindsForProviderType(p.type);
+      const now = new Date();
       const specialties = await tx.findBy(Specialty, { id: In(a.requested) });
       const reason = 'reason' in c.data ? c.data.reason.trim() : null;
       let documentId: string | null = null;
       if (c.action === 'REOPEN') {
-        if (!['APPROVED', 'IN_REVIEW'].includes(a.status))
+        const pendingKycEdit = kycTransaction && a.status === 'PENDING';
+        if (!pendingKycEdit && !['APPROVED', 'IN_REVIEW'].includes(a.status))
           throw new ConflictException('CANNOT_REOPEN');
         a.status = 'NEEDS_UPDATE';
         a.reviewerId = null;
@@ -324,19 +367,31 @@ export class ReviewService {
           if (c.action === 'APPROVED') {
             await this.providers.active(tx, p.userId);
             const selected = c.data.approvedSpecialtyIds;
+            const expertProfile = await tx.findOneBy(ExpertProfile, {
+              userId: p.userId,
+            });
+            if (
+              expertProfile &&
+              !approvedSpecialtiesMatchTier(
+                expertProfile.specialtyTier,
+                selected,
+                specialties,
+              )
+            )
+              throw new ConflictException('SPECIALTY_TIER_MISMATCH');
             if (
               selected.some((s) => !a.requested.includes(s)) ||
               docs.some(
-                (v) =>
-                  v.status !== 'APPROVED' ||
-                  (v.expiresAt && v.expiresAt <= new Date()),
+                (v) => v.status !== 'APPROVED' || isDocumentExpired(v, now),
               ) ||
               required.some((k) => !docs.some((v) => v.kind === k)) ||
               specialties.some(
                 (s) =>
                   selected.includes(s.id) &&
                   s.requiresCertificate &&
-                  !docs.some((v) => v.specialtyId === s.id),
+                  !docs.some(
+                    (v) => v.kind === 'CERTIFICATE' && v.specialtyId === s.id,
+                  ),
               )
             )
               throw new ConflictException('INCOMPLETE_REVIEW');
@@ -360,6 +415,26 @@ export class ReviewService {
         approved: a.approved,
         required: a.required,
       });
+      if (
+        c.action === 'APPROVED' ||
+        c.action === 'REJECTED' ||
+        c.action === 'NEEDS_UPDATE' ||
+        c.action === 'REOPEN'
+      ) {
+        const verificationStatus =
+          c.action === 'APPROVED'
+            ? p.operation === 'SUSPENDED'
+              ? 'PENDING'
+              : 'APPROVED'
+            : c.action === 'REJECTED'
+              ? 'REJECTED'
+              : 'PENDING';
+        await tx.update(
+          ExpertProfile,
+          { userId: p.userId },
+          { verificationStatus },
+        );
+      }
       const event = await tx.save(ReviewEvent, {
         applicationId: id,
         version: a.version,

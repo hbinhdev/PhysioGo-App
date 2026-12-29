@@ -36,6 +36,6 @@ async function bootstrap() {
 
   app.enableShutdownHooks();
 
-  await app.listen(process.env.API_PORT ?? process.env.PORT ?? 8000);
+  await app.listen(process.env.API_PORT ?? process.env.PORT ?? 8050);
 }
 await bootstrap();

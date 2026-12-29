@@ -46,6 +46,12 @@ export interface ExpertProfileInput {
   idCardFrontKey: string;
   idCardBackKey: string;
   bio?: string;
+  baseLat?: number;
+  baseLng?: number;
+  baseAddress?: string;
+  clinicAddress?: string;
+  clinicDistrict?: string;
+  district?: string;
   credentials: ExpertCredentialInput[];
 }
 
@@ -100,6 +106,13 @@ export interface ExpertAvailabilityConfig {
   maxRadiusKm: number;
   extraKmFeeVnd: number;
   bufferMinutes: number;
+  freeTravelRadiusKm?: number;
+  baseLat?: number | null;
+  baseLng?: number | null;
+  baseAddress?: string | null;
+  clinicAddress?: string | null;
+  clinicDistrict?: string | null;
+  district?: string | null;
   weeklySlots: WeeklyScheduleSlot[];
 }
 
@@ -138,5 +151,153 @@ export interface CreateServicePackageRequest {
 }
 
 export type UpdateServicePackageRequest = Partial<CreateServicePackageRequest>;
+
+export type BookingServiceMode = 'HOME' | 'CLINIC';
+export type DistanceSource =
+  | 'HAVERSINE'
+  | 'GOOGLE_DISTANCE_MATRIX'
+  | 'HAVERSINE_FALLBACK';
+export type ExpertSortBy =
+  | 'DISTANCE'
+  | 'PRICE_ASC'
+  | 'PRICE_DESC'
+  | 'RATING_DESC';
+
+export interface SearchExpertsQuery {
+  serviceMode: BookingServiceMode;
+  specialtyTier?: SpecialtyTier;
+  gender?: Gender;
+  minPrice?: number;
+  maxPrice?: number;
+  lat?: number;
+  lng?: number;
+  district?: string;
+  q?: string;
+  sortBy?: ExpertSortBy;
+  page?: number;
+  limit?: number;
+}
+
+export interface PublicExpertSummary {
+  id: string;
+  displayName: string;
+  avatarUrl: string | null;
+  gender: Gender | null;
+  specialtyTier: SpecialtyTier;
+  yearsOfExperience: number;
+  bio: string | null;
+  district: string | null;
+  acceptsHome: boolean;
+  acceptsClinic: boolean;
+  maxRadiusKm: number;
+  ratingAvg: number;
+  ratingCount: number;
+  verifiedBadge: true;
+  minPriceVnd: number;
+  distanceKm: number | null;
+  distanceSource: DistanceSource | null;
+  estimatedTravelFeeVnd: number | null;
+}
+
+export interface PublicExpertCredential {
+  id: string;
+  title: string;
+  verified: true;
+}
+
+export interface PublicServicePackage {
+  id: string;
+  name: string;
+  description: string | null;
+  specialtyTier: SpecialtyTier;
+  durationMinutes: number;
+  priceVnd: number;
+}
+
+export interface PublicExpertDetail {
+  id: string;
+  displayName: string;
+  avatarUrl: string | null;
+  gender: Gender | null;
+  specialtyTier: SpecialtyTier;
+  yearsOfExperience: number;
+  bio: string | null;
+  district: string | null;
+  clinicAddress: string | null;
+  clinicDistrict?: string | null;
+  acceptsHome: boolean;
+  acceptsClinic: boolean;
+  maxRadiusKm: number;
+  freeTravelRadiusKm: number;
+  extraKmFeeVnd: number;
+  bufferMinutes: number;
+  ratingAvg: number;
+  ratingCount: number;
+  verifiedBadge: true;
+  distanceKm: number | null;
+  withinServiceRadius: boolean | null;
+  estimatedTravelFeeVnd: number | null;
+  credentials: PublicExpertCredential[];
+  homePackages: PublicServicePackage[];
+  clinicPackages: PublicServicePackage[];
+  weeklySchedule: WeeklyScheduleSlot[];
+}
+
+export interface AvailabilitySlotItem {
+  startTime: string;
+  endTime: string;
+  available: boolean;
+  reason?: 'PAST' | 'BOOKED' | 'LOCKED' | 'UNAVAILABLE';
+}
+
+export interface AvailabilitySlotsResponse {
+  expertId: string;
+  date: string;
+  serviceMode: BookingServiceMode;
+  durationMinutes: number;
+  bufferMinutes: number;
+  slotSource: 'SCHEDULE_ONLY' | 'REAL_SCHEDULE';
+  slots: AvailabilitySlotItem[];
+}
+
+export interface PublicReviewItem {
+  id: string;
+  authorName: string;
+  rating: number;
+  comment: string | null;
+  tags: string[];
+  createdAt: string;
+}
+
+export type PublicExpertReviewsResponse = PaginatedResponse<PublicReviewItem>;
+
+export type PlacesProvider =
+  | 'GOONG'
+  | 'PHOTON_OSM'
+  | 'GOOGLE_PLACES'
+  | 'FALLBACK';
+
+export interface PlaceSuggestionItem {
+  placeId: string;
+  label: string;
+  secondaryText: string;
+  district?: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface PlaceAutocompleteResponse {
+  provider: PlacesProvider;
+  configured: boolean;
+  items: PlaceSuggestionItem[];
+}
+
+export interface PlaceDetailsResponse {
+  placeId: string;
+  label: string;
+  district: string;
+  lat: number;
+  lng: number;
+}
 
 

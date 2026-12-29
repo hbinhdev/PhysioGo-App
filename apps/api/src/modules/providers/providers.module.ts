@@ -23,5 +23,6 @@ import { ReviewService } from './review.service.js';
   ],
   controllers: [ProvidersController],
   providers: [ProvidersService, ReviewService, DocumentStorage],
+  exports: [ReviewService],
 })
 export class ProvidersModule {}

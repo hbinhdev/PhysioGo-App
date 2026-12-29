@@ -6,8 +6,12 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
   Matches,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -61,6 +65,44 @@ export class UpdateAvailabilityDto implements UpdateAvailabilityRequest {
   @Min(0)
   @Max(120)
   bufferMinutes: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(50)
+  freeTravelRadiusKm?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  baseLat?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  baseLng?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  baseAddress?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  clinicAddress?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  clinicDistrict?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  district?: string | null;
 
   @IsArray()
   @ArrayMinSize(1)

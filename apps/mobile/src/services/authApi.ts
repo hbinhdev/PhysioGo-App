@@ -1,31 +1,17 @@
-import { NativeModules, Platform } from 'react-native';
+import type {
+  ExpertAvailabilityConfig,
+  WeeklyScheduleSlot,
+} from '@app/shared';
 
-const DEFAULT_API_BASE =
-  Platform.OS === 'android'
-    ? 'http://10.0.2.2:8000/api/v1'
-    : 'http://localhost:8000/api/v1';
+export type { ExpertAvailabilityConfig, WeeklyScheduleSlot };
 
 function resolveApiBaseUrl(): string {
-  const configured =
-    process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '') || DEFAULT_API_BASE;
-
-  if (__DEV__ && Platform.OS === 'android') {
-    const isLoopback =
-      configured.includes('://localhost:') ||
-      configured.includes('://127.0.0.1:');
-    if (isLoopback) {
-      const scriptUrl = String(
-        (NativeModules as { SourceCode?: { scriptURL?: string } })?.SourceCode
-          ?.scriptURL ?? ''
-      );
-      const match = scriptUrl.match(/^https?:\/\/([^:/]+)/);
-      const metroHost = match?.[1];
-      if (metroHost && metroHost !== 'localhost' && metroHost !== '127.0.0.1') {
-        return configured.replace(/:\/\/(localhost|127\.0\.0\.1):/, `://${metroHost}:`);
-      }
-    }
+  const configured = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
+  if (!configured) {
+    throw new Error(
+      'Thiếu biến môi trường EXPO_PUBLIC_API_URL trong apps/mobile/.env.'
+    );
   }
-
   return configured;
 }
 
@@ -439,23 +425,6 @@ export async function uploadDocumentFile(
     );
   }
   return presigned.key;
-}
-
-export interface WeeklyScheduleSlot {
-  dayOfWeek: number;
-  enabled: boolean;
-  startTime: string;
-  endTime: string;
-  serviceMode: 'HOME' | 'CLINIC' | 'BOTH';
-}
-
-export interface ExpertAvailabilityConfig {
-  acceptsHome: boolean;
-  acceptsClinic: boolean;
-  maxRadiusKm: number;
-  extraKmFeeVnd: number;
-  bufferMinutes: number;
-  weeklySlots: WeeklyScheduleSlot[];
 }
 
 export function getExpertAvailability(

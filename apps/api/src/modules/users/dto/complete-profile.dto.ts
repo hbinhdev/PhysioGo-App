@@ -5,6 +5,7 @@ import {
   IsArray,
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Matches,
@@ -66,6 +67,38 @@ export class ExpertProfileDto implements ExpertProfileInput {
   @IsString()
   @MaxLength(1000)
   bio?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  baseLat?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  baseLng?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  baseAddress?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  clinicAddress?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  clinicDistrict?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  district?: string;
 
   @IsArray()
   @ArrayMinSize(1)

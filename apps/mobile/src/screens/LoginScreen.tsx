@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -368,7 +369,13 @@ export function LoginScreen({
 
             <TouchableOpacity
               style={styles.primaryBtn}
-              onPress={onBrowseGuests}
+              onPress={() => {
+                if (authUser && onAuthSuccess) {
+                  onAuthSuccess(authUser);
+                  return;
+                }
+                onBrowseGuests();
+              }}
               activeOpacity={0.85}
             >
               <Text style={styles.primaryBtnText}>Tiếp tục vào ứng dụng</Text>
@@ -571,7 +578,7 @@ export function LoginScreen({
                   <Pressable
                     onPress={() =>
                       setError(
-                        'Vui lòng cấu hình Google Sign-In SDK để lấy Firebase idToken.'
+                        'Đăng nhập bằng Google đang được hoàn thiện. Vui lòng sử dụng Email và Mật khẩu.'
                       )
                     }
                     style={({ pressed }) => [
@@ -688,8 +695,37 @@ export function LoginScreen({
             <View style={styles.footer}>
               <Text style={styles.legalText}>
                 Bằng việc tiếp tục, bạn đồng ý với{' '}
-                <Text style={styles.legalLink}>Điều khoản sử dụng</Text> &{' '}
-                <Text style={styles.legalLink}>Chính sách bảo mật y tế</Text>{' '}
+                <Text
+                  style={styles.legalLink}
+                  onPress={() => {
+                    const msg =
+                      'Điều khoản sử dụng PhysioGo: Đặt lịch minh bạch, tuân thủ chính sách hủy trước 4 giờ để được hoàn cọc và sàng lọc an toàn y tế trước buổi trị liệu.';
+                    if (Platform.OS === 'web') {
+                      const win = globalThis as { alert?: (s: string) => void };
+                      win.alert?.(msg);
+                    } else {
+                      Alert.alert('Điều khoản sử dụng', msg);
+                    }
+                  }}
+                >
+                  Điều khoản sử dụng
+                </Text>{' '}
+                &{' '}
+                <Text
+                  style={styles.legalLink}
+                  onPress={() => {
+                    const msg =
+                      'Chính sách bảo mật y tế PhysioGo: CCCD, chứng chỉ và thông tin sức khỏe của bạn được mã hóa, lưu trữ riêng tư và không chia sẻ công khai.';
+                    if (Platform.OS === 'web') {
+                      const win = globalThis as { alert?: (s: string) => void };
+                      win.alert?.(msg);
+                    } else {
+                      Alert.alert('Chính sách bảo mật y tế', msg);
+                    }
+                  }}
+                >
+                  Chính sách bảo mật y tế
+                </Text>{' '}
                 của PhysioGo.
               </Text>
             </View>
@@ -709,7 +745,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     backgroundColor: COLORS.surface,
     paddingHorizontal: SPACING.xl,
-    paddingTop: Platform.OS === 'ios' ? 56 : 44,
+    paddingTop: Platform.OS === 'web' ? 16 : Platform.OS === 'ios' ? 56 : 44,
     paddingBottom: SPACING.xxl,
   },
   headerBar: {

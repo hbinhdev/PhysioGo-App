@@ -44,7 +44,10 @@ describe('ServicesService', () => {
         acceptsHome: true,
         acceptsClinic: true,
       }),
-    };
+      manager: {
+        query: vi.fn().mockResolvedValue([{ ok: 1 }]),
+      },
+    } as never;
 
     service = new ServicesService(
       packageRepo as never,
@@ -53,9 +56,9 @@ describe('ServicesService', () => {
   });
 
   it('rejects non-expert users from viewing or managing catalog', async () => {
-    await expect(
-      service.getMyCatalog('client-1', Role.Client),
-    ).rejects.toThrow(ForbiddenException);
+    await expect(service.getMyCatalog('client-1', Role.Client)).rejects.toThrow(
+      ForbiddenException,
+    );
 
     await expect(
       service.createPackage('client-1', Role.Client, {
@@ -72,6 +75,22 @@ describe('ServicesService', () => {
       specialtyTier: 'STRETCHING',
       verificationStatus: 'PENDING',
     });
+
+    await expect(
+      service.createPackage('expert-1', Role.Expert, {
+        name: 'Giãn cơ toàn thân',
+        durationMinutes: 60,
+        clinicPriceVnd: 300000,
+      }),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('blocks package creation when provider approval is expired or mismatched', async () => {
+    (
+      expertProfileRepo.manager as unknown as {
+        query: ReturnType<typeof vi.fn>;
+      }
+    ).query.mockResolvedValueOnce([]);
 
     await expect(
       service.createPackage('expert-1', Role.Expert, {
@@ -140,6 +159,21 @@ describe('ServicesService', () => {
     ).rejects.toThrow(ForbiddenException);
   });
 
+  it('does not reactivate a package from a previously approved tier', async () => {
+    packageRepo.findOne.mockResolvedValueOnce({
+      id: 'old',
+      userId: 'expert-1',
+      specialtyTier: 'PHYSIOTHERAPY',
+      clinicPriceVnd: 200000,
+      isActive: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await expect(
+      service.updatePackage('expert-1', Role.Expert, 'old', { isActive: true }),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
   it('updates package details and throws NotFoundException for missing id', async () => {
     packageRepo.findOne.mockResolvedValueOnce(null);
     await expect(
@@ -190,4 +224,3 @@ describe('ServicesService', () => {
     expect(packageRepo.delete).toHaveBeenCalledWith({ id: 'pkg-1' });
   });
 });
-

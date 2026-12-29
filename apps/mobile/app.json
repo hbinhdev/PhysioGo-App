@@ -9,11 +9,18 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.physiogo.app",
-      "googleServicesFile": "./GoogleService-Info.plist"
+      "googleServicesFile": "./GoogleService-Info.plist",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "PhysioGo cần quyền vị trí để tìm chuyên gia trị liệu tại nhà gần bạn."
+      }
     },
     "android": {
       "package": "com.physiogo.app",
       "googleServicesFile": "./google-services.json",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -22,6 +29,14 @@
       },
       "predictiveBackGestureEnabled": false
     },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "PhysioGo cần quyền vị trí để tìm chuyên gia trị liệu tại nhà gần bạn."
+        }
+      ]
+    ],
     "web": {
       "favicon": "./assets/favicon.png"
     }

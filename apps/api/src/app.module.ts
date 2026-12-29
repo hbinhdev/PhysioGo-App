@@ -1,6 +1,7 @@
 import { BookingsModule } from './modules/bookings/bookings.module.js';
 import { ProvidersModule } from './modules/providers/providers.module.js';
 import { ServicesModule } from './modules/services/services.module.js';
+import { ExpertsModule } from './modules/experts/experts.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { AuthGuard } from './modules/auth/auth.guard.js';
 import { UsersModule } from './modules/users/users.module.js';
@@ -60,6 +61,15 @@ import { HealthController } from './health/health.controller.js';
         CLOUDINARY_CLOUD_NAME: Joi.string().optional().allow(''),
         CLOUDINARY_API_KEY: Joi.string().optional().allow(''),
         CLOUDINARY_API_SECRET: Joi.string().optional().allow(''),
+        PLACES_PROVIDER: Joi.string()
+          .valid('auto', 'goong', 'photon', 'google', 'off')
+          .default('auto'),
+        GOONG_API_KEY: Joi.string().optional().allow(''),
+        PHOTON_BASE_URL: Joi.string()
+          .uri({ scheme: ['http', 'https'] })
+          .optional()
+          .allow(''),
+        GOOGLE_MAPS_API_KEY: Joi.string().optional().allow(''),
       }),
     }),
     AuthModule,
@@ -68,6 +78,7 @@ import { HealthController } from './health/health.controller.js';
     ProvidersModule,
     ServicesModule,
     BookingsModule,
+    ExpertsModule,
     ThrottlerModule.forRoot([
       {
         ttl: 60000,

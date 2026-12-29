@@ -17,19 +17,23 @@ export default function App() {
   const [screen, setScreen] = useState<ScreenMode>('WELCOME');
   const [selectedRole, setSelectedRole] = useState<UserRole>('CLIENT');
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [pendingAuthUser, setPendingAuthUser] = useState<AuthUser | null>(null);
+  const [keepMainMounted, setKeepMainMounted] = useState(false);
 
   const handleSelectRole = (role: UserRole, mode: 'LOGIN' | 'REGISTER') => {
     setSelectedRole(role);
+    setPendingAuthUser(null);
+    setKeepMainMounted(false);
     setScreen(mode);
   };
 
   const handleAuthSuccess = async (user: AuthUser) => {
-    setAuthUser(user);
     if (user.role === 'EXPERT' || user.role === 'CLIENT') {
       setSelectedRole(user.role);
     }
 
     if (user.isNewUser) {
+      setPendingAuthUser(user);
       setScreen('REGISTER');
       return;
     }
@@ -39,6 +43,7 @@ export default function App() {
       const isMarketplaceRole =
         user.role === 'CLIENT' || user.role === 'EXPERT';
       if (isMarketplaceRole && !profile.profileCompleted) {
+        setPendingAuthUser(user);
         setScreen('REGISTER');
         return;
       }
@@ -46,16 +51,22 @@ export default function App() {
       // Fall back to main shell if profile check temporarily fails
     }
 
+    setPendingAuthUser(null);
+    setAuthUser(user);
     setScreen('MAIN');
   };
 
   const handleNavigateRegister = () => {
     setAuthUser(null);
+    setPendingAuthUser(null);
     setScreen('REGISTER');
   };
 
   const handleLogout = () => {
     setAuthUser(null);
+    setPendingAuthUser(null);
+    setSelectedRole('CLIENT');
+    setKeepMainMounted(false);
     setScreen('WELCOME');
   };
 
@@ -66,6 +77,9 @@ export default function App() {
           onSelectRole={handleSelectRole}
           onBrowseGuests={() => {
             setAuthUser(null);
+            setPendingAuthUser(null);
+            setSelectedRole('CLIENT');
+            setKeepMainMounted(true);
             setScreen('MAIN');
           }}
         />
@@ -74,11 +88,14 @@ export default function App() {
       {screen === 'LOGIN' && (
         <LoginScreen
           selectedRole={selectedRole}
-          onBack={() => setScreen('WELCOME')}
+          onBack={() => setScreen(keepMainMounted ? 'MAIN' : 'WELCOME')}
           onAuthSuccess={handleAuthSuccess}
           onNavigateRegister={handleNavigateRegister}
           onBrowseGuests={() => {
             setAuthUser(null);
+            setPendingAuthUser(null);
+            setSelectedRole('CLIENT');
+            setKeepMainMounted(true);
             setScreen('MAIN');
           }}
         />
@@ -87,23 +104,40 @@ export default function App() {
       {screen === 'REGISTER' && (
         <RegisterScreen
           initialRole={selectedRole}
-          verifiedEmail={authUser?.email ?? ''}
-          accessToken={authUser?.accessToken}
-          onBack={() => setScreen('LOGIN')}
+          verifiedEmail={pendingAuthUser?.email ?? ''}
+          accessToken={pendingAuthUser?.accessToken}
+          onBack={() => {
+            setPendingAuthUser(null);
+            setScreen('LOGIN');
+          }}
           onComplete={(user) => {
-            if (user) setAuthUser(user);
+            const finalUser = user ?? pendingAuthUser;
+            if (finalUser) setAuthUser(finalUser);
+            setPendingAuthUser(null);
+            setKeepMainMounted(true);
             setScreen('MAIN');
           }}
         />
       )}
 
-      {screen === 'MAIN' && (
-        <MainAppShell
-          authUser={authUser}
-          initialTab="HOME"
-          onLogout={handleLogout}
-          onRequireAuth={() => setScreen('LOGIN')}
-        />
+      {(screen === 'MAIN' || keepMainMounted) && (
+        <View
+          style={[
+            styles.mainWrap,
+            screen !== 'MAIN' ? styles.hidden : null,
+          ]}
+        >
+          <MainAppShell
+            authUser={authUser}
+            initialTab="HOME"
+            isVisible={screen === 'MAIN'}
+            onLogout={handleLogout}
+            onRequireAuth={() => {
+              setKeepMainMounted(true);
+              setScreen('LOGIN');
+            }}
+          />
+        </View>
       )}
 
       <StatusBar style="dark" />
@@ -115,5 +149,11 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: COLORS.surface,
+  },
+  mainWrap: {
+    flex: 1,
+  },
+  hidden: {
+    display: 'none',
   },
 });

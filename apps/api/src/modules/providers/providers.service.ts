@@ -26,6 +26,11 @@ import {
   UserStatus,
 } from '../auth/entities/user.entity.js';
 import { AuditLog } from '../users/entities/audit-log.entity.js';
+import { ExpertProfile } from '../users/entities/expert-profile.entity.js';
+import {
+  approvedSpecialtiesMatchTier,
+  hasValidApprovedDocuments,
+} from './expert-approval.js';
 import type {
   ProviderAccountDto,
   ProviderQuery,
@@ -137,10 +142,15 @@ export class ProvidersService {
   }
   async active(tx: EntityManager, id: string) {
     const user = await tx.findOne(User, {
-      where: { id, role: Role.Provider },
+      where: { id, role: In([Role.Provider, Role.Expert]) },
       lock: { mode: 'pessimistic_read' },
     });
-    if (!user || effectiveStatus(user) !== UserStatus.Active)
+    if (
+      !user ||
+      effectiveStatus(user) !== UserStatus.Active ||
+      (user.role === Role.Expert &&
+        !(await tx.existsBy(ExpertProfile, { userId: id })))
+    )
       throw new ConflictException('ACTIVE_PROVIDER_ACCOUNT_REQUIRED');
   }
   create(actorId: string, d: CreateProviderDto) {
@@ -216,17 +226,38 @@ export class ProvidersService {
     const user = await this.db
       .getRepository(User)
       .findOneByOrFail({ id: provider.userId });
-    const expired = documents.some(
-      (d) =>
-        d.status === 'APPROVED' && d.expiresAt && d.expiresAt <= new Date(),
+    const expertProfile = await this.db
+      .getRepository(ExpertProfile)
+      .findOneBy({ userId: provider.userId });
+    const specialties = application.approved.length
+      ? await this.db
+          .getRepository(Specialty)
+          .findBy({ id: In(application.approved) })
+      : [];
+    const now = new Date();
+    const tierValid =
+      !expertProfile ||
+      approvedSpecialtiesMatchTier(
+        expertProfile.specialtyTier,
+        application.approved,
+        specialties,
+      );
+    const docsValid = hasValidApprovedDocuments(
+      provider.type,
+      documents,
+      application.approved,
+      specialties,
+      now,
     );
     return {
       provider,
       application,
       documents: documents.filter((d) => d.status !== 'REPLACED'),
       accountStatus: effectiveStatus(user),
+      specialtyTier: expertProfile?.specialtyTier ?? null,
       eligible:
-        !expired &&
+        tierValid &&
+        docsValid &&
         application.status === 'APPROVED' &&
         provider.operation === 'ACTIVE' &&
         effectiveStatus(user) === UserStatus.Active,
@@ -272,19 +303,41 @@ export class ProvidersService {
           providerId: id,
           status: 'APPROVED',
         });
-        if (
-          !a ||
-          (
-            await tx.findBy(Document, {
-              applicationId: a.id,
-              status: 'APPROVED',
-            })
-          ).some((v) => v.expiresAt && v.expiresAt <= new Date())
-        )
+        if (!a) throw new ConflictException('REVIEW_REQUIRED');
+        const [docs, specialties, expertProfile] = await Promise.all([
+          tx.findBy(Document, {
+            applicationId: a.id,
+            status: 'APPROVED',
+          }),
+          a.approved.length
+            ? tx.findBy(Specialty, { id: In(a.approved) })
+            : Promise.resolve([]),
+          tx.findOneBy(ExpertProfile, { userId: p.userId }),
+        ]);
+        const tierValid =
+          !expertProfile ||
+          approvedSpecialtiesMatchTier(
+            expertProfile.specialtyTier,
+            a.approved,
+            specialties,
+          );
+        const docsValid = hasValidApprovedDocuments(
+          p.type,
+          docs,
+          a.approved,
+          specialties,
+          new Date(),
+        );
+        if (!tierValid || !docsValid)
           throw new ConflictException('REVIEW_REQUIRED');
       }
       const operation = suspend ? 'SUSPENDED' : 'ACTIVE';
       await tx.update(Provider, id, { operation, version: p.version + 1 });
+      await tx.update(
+        ExpertProfile,
+        { userId: p.userId },
+        { verificationStatus: suspend ? 'PENDING' : 'APPROVED' },
+      );
       await tx.insert(AuditLog, {
         actorId,
         targetId: p.userId,

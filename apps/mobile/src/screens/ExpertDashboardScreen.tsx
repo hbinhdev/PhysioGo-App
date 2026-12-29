@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -32,23 +33,37 @@ export function ExpertDashboardScreen({
   onOpenProfile,
 }: ExpertDashboardScreenProps) {
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfileData | null>(null);
   const [availability, setAvailability] =
     useState<ExpertAvailabilityConfig | null>(null);
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [prof, avail] = await Promise.all([
-        getUserProfile(authUser.accessToken),
-        getExpertAvailability(authUser.accessToken).catch(() => null),
-      ]);
-      setProfile(prof);
-      setAvailability(avail);
-    } finally {
-      setLoading(false);
-    }
-  }, [authUser.accessToken]);
+  const loadDashboard = useCallback(
+    async (isRefresh = false) => {
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      setErrorMsg(null);
+      try {
+        const [prof, avail] = await Promise.all([
+          getUserProfile(authUser.accessToken),
+          getExpertAvailability(authUser.accessToken).catch(() => null),
+        ]);
+        setProfile(prof);
+        setAvailability(avail);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Không thể tải dữ liệu cổng đối tác.'
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [authUser.accessToken]
+  );
 
   useEffect(() => {
     void loadDashboard();
@@ -118,10 +133,34 @@ export function ExpertDashboardScreen({
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color={COLORS.primary} />
         </View>
+      ) : errorMsg ? (
+        <View style={styles.centerBox}>
+          <Ionicons
+            name="cloud-offline-outline"
+            size={36}
+            color={COLORS.danger}
+          />
+          <Text style={styles.errorTitle}>Không tải được tổng quan</Text>
+          <Text style={styles.errorSub}>{errorMsg}</Text>
+          <Pressable
+            onPress={() => void loadDashboard()}
+            style={styles.retryBtn}
+          >
+            <Text style={styles.retryBtnText}>Thử lại</Text>
+          </Pressable>
+        </View>
       ) : (
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void loadDashboard(true)}
+              tintColor={COLORS.primary}
+              colors={[COLORS.primary]}
+            />
+          }
         >
           {/* Verification Gate Card */}
           {!isApproved ? (
@@ -310,7 +349,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: SPACING.md,
-    paddingTop: Platform.OS === 'ios' ? 56 : 40,
+    paddingTop: Platform.OS === 'web' ? 16 : Platform.OS === 'ios' ? 56 : 40,
     paddingHorizontal: SPACING.xl,
     paddingBottom: SPACING.md,
     backgroundColor: COLORS.surface,
@@ -364,6 +403,32 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: SPACING.xxl,
+    gap: SPACING.sm,
+  },
+  errorTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  errorSub: {
+    fontSize: 13.5,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+  },
+  retryBtn: {
+    marginTop: SPACING.xs,
+    minHeight: 44,
+    paddingHorizontal: SPACING.xl,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.white,
   },
   scrollContent: {
     paddingHorizontal: SPACING.xl,

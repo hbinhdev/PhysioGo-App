@@ -52,3 +52,10 @@ export class OtpDto {
 export class ResendOtpDto {
   @IsUUID('4') challengeId: string;
 }
+
+export class RefreshTokenDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  refreshToken?: string;
+}

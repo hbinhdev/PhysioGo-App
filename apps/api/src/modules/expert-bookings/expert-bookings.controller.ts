@@ -5,6 +5,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Req,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
@@ -13,6 +14,7 @@ import {
   BookingReasonDto,
   CheckOutBookingDto,
   GpsCheckInDto,
+  UpsertSessionNoteDto,
 } from './dto/expert-booking.dto.js';
 import { ExpertBookingsService } from './expert-bookings.service.js';
 
@@ -108,6 +110,21 @@ export class ExpertBookingsController {
     @Body() body: CheckOutBookingDto,
   ) {
     return this.bookingsService.checkOutBooking(
+      req.principal.id,
+      req.principal.role,
+      id,
+      body,
+    );
+  }
+
+  @Put(':id/session-note')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  upsertSessionNote(
+    @Req() req: AuthRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpsertSessionNoteDto,
+  ) {
+    return this.bookingsService.upsertSessionNote(
       req.principal.id,
       req.principal.role,
       id,

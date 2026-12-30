@@ -1,10 +1,30 @@
 import { NativeModules, Platform } from 'react-native';
+import {
+  clearAuthSession,
+  loadAuthSession,
+  saveAuthSession,
+} from './sessionStorage';
 import type {
+  BookingHealthScreening,
+  BookingPaymentMethod,
+  BookingSessionNote,
+  BookingStatus,
   ExpertAvailabilityConfig,
+  ExpertBookingItem,
+  UpsertSessionNoteRequest,
   WeeklyScheduleSlot,
 } from '@app/shared';
 
-export type { ExpertAvailabilityConfig, WeeklyScheduleSlot };
+export type {
+  BookingHealthScreening,
+  BookingPaymentMethod,
+  BookingSessionNote,
+  BookingStatus,
+  ExpertAvailabilityConfig,
+  ExpertBookingItem,
+  UpsertSessionNoteRequest,
+  WeeklyScheduleSlot,
+};
 
 function resolveApiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
@@ -51,6 +71,7 @@ export interface AuthUser {
   email: string;
   role: string;
   accessToken?: string;
+  refreshToken?: string;
   isNewUser?: boolean;
 }
 
@@ -66,9 +87,77 @@ export class ApiError extends Error {
   }
 }
 
+let onSessionChange: ((user: AuthUser | null) => void) | null = null;
+let refreshInFlight: Promise<AuthUser | null> | null = null;
+
+export function setSessionRefreshedHandler(
+  handler: ((user: AuthUser | null) => void) | null
+): void {
+  onSessionChange = handler;
+}
+
+export async function refreshAuthSession(
+  explicitRefreshToken?: string
+): Promise<AuthUser | null> {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    const stored = await loadAuthSession();
+    const tokenToUse = explicitRefreshToken ?? stored?.refreshToken;
+    if (!tokenToUse) return null;
+
+    try {
+      const refreshed = await requestJson<AuthUser>(
+        '/auth/refresh',
+        { refreshToken: tokenToUse },
+        undefined,
+        'POST',
+        true
+      );
+      const nextUser: AuthUser = {
+        ...refreshed,
+        refreshToken: refreshed.refreshToken ?? tokenToUse,
+      };
+      await saveAuthSession(nextUser);
+      onSessionChange?.(nextUser);
+      return nextUser;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        await clearAuthSession();
+        onSessionChange?.(null);
+      }
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+export async function logoutSession(
+  accessToken?: string,
+  refreshToken?: string
+): Promise<void> {
+  try {
+    await requestJson<void>(
+      '/auth/logout',
+      refreshToken ? { refreshToken } : {},
+      accessToken,
+      'POST',
+      true
+    );
+  } catch {
+    // Best-effort server revocation; local session is always cleared
+  } finally {
+    await clearAuthSession();
+  }
+}
+
 async function requestJsonGet<T>(
   path: string,
-  accessToken?: string
+  accessToken?: string,
+  retried = false
 ): Promise<T> {
   const controller = new AbortController();
   let didTimeout = false;
@@ -86,6 +175,12 @@ async function requestJsonGet<T>(
       credentials: 'omit',
       signal: controller.signal,
     });
+    if (res.status === 401 && accessToken && !retried) {
+      const next = await refreshAuthSession();
+      if (next?.accessToken) {
+        return requestJsonGet<T>(path, next.accessToken, true);
+      }
+    }
     if (!res.ok) {
       throw new ApiError(res.status, `Lỗi máy chủ (${res.status})`);
     }
@@ -107,7 +202,8 @@ async function requestJson<T>(
   path: string,
   body: unknown,
   accessToken?: string,
-  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'POST'
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'POST',
+  retried = false
 ): Promise<T> {
   const controller = new AbortController();
   let didTimeout = false;
@@ -142,6 +238,19 @@ async function requestJson<T>(
     );
   } finally {
     clearTimeout(timeoutId);
+  }
+
+  if (
+    res.status === 401 &&
+    accessToken &&
+    !retried &&
+    path !== '/auth/refresh' &&
+    path !== '/auth/logout'
+  ) {
+    const next = await refreshAuthSession();
+    if (next?.accessToken) {
+      return requestJson<T>(path, body, next.accessToken, method, true);
+    }
   }
 
   const text = await res.text();
@@ -568,56 +677,6 @@ export function deleteServicePackage(
   );
 }
 
-export type BookingStatus =
-  | 'PENDING_ACCEPTANCE'
-  | 'CONFIRMED'
-  | 'ON_THE_WAY'
-  | 'CHECKED_IN'
-  | 'COMPLETED'
-  | 'REJECTED'
-  | 'CANCELLED';
-
-export type BookingPaymentMethod = 'ONLINE' | 'CASH';
-
-export interface BookingHealthScreening {
-  painAreas: string[];
-  painLevel: number;
-  medicalAlerts: string[];
-  notes: string | null;
-}
-
-export interface ExpertBookingItem {
-  id: string;
-  clientId: string;
-  clientName: string;
-  clientPhone: string | null;
-  expertId: string;
-  servicePackageId: string | null;
-  serviceName: string;
-  durationMinutes: number;
-  serviceMode: 'HOME' | 'CLINIC';
-  status: BookingStatus;
-  scheduledStart: string;
-  scheduledEnd: string;
-  addressText: string;
-  targetLat: number | null;
-  targetLng: number | null;
-  totalPriceVnd: number;
-  paymentMethod: BookingPaymentMethod;
-  platformFeeVnd: number;
-  expertEarningVnd: number;
-  rejectionReason: string | null;
-  postSessionNotes: string | null;
-  departedAt: string | null;
-  checkedInAt: string | null;
-  checkedInLat: number | null;
-  checkedInLng: number | null;
-  checkedInDistanceMeters: number | null;
-  checkInPhotoUrl: string | null;
-  checkedOutAt: string | null;
-  screening: BookingHealthScreening | null;
-}
-
 export function getMyExpertBookings(
   accessToken?: string
 ): Promise<ExpertBookingItem[]> {
@@ -700,6 +759,23 @@ export function checkOutExpertBooking(
     postSessionNotes ? { postSessionNotes } : {},
     accessToken,
     'POST'
+  );
+}
+
+export function upsertExpertSessionNote(
+  bookingId: string,
+  payload: {
+    muscleJointAssessment: string;
+    techniquesPerformed: string;
+    homeExercises: string;
+  },
+  accessToken?: string
+): Promise<ExpertBookingItem> {
+  return requestJson<ExpertBookingItem>(
+    `/expert-bookings/${bookingId}/session-note`,
+    payload,
+    accessToken,
+    'PUT'
   );
 }
 

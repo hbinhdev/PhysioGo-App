@@ -13,9 +13,11 @@ import {
   BookingReasonDto,
   CheckOutBookingDto,
   GpsCheckInDto,
+  UpsertSessionNoteDto,
 } from './dto/expert-booking.dto.js';
 import { BookingScreeningEntity } from './entities/booking-screening.entity.js';
 import { ExpertBookingEntity } from './entities/expert-booking.entity.js';
+import { SessionNoteEntity } from './entities/session-note.entity.js';
 
 const EARTH_RADIUS_METERS = 6_371_000;
 const PLATFORM_FEE_RATE = 0.15;
@@ -68,6 +70,8 @@ export class ExpertBookingsService {
     private readonly bookingRepo: Repository<ExpertBookingEntity>,
     @InjectRepository(BookingScreeningEntity)
     private readonly screeningRepo: Repository<BookingScreeningEntity>,
+    @InjectRepository(SessionNoteEntity)
+    private readonly sessionNoteRepo: Repository<SessionNoteEntity>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     private readonly walletService: WalletService,
@@ -89,18 +93,23 @@ export class ExpertBookingsService {
     const bookingIds = bookings.map((b) => b.id);
     const clientIds = [...new Set(bookings.map((b) => b.clientId))];
 
-    const [screenings, clients] = await Promise.all([
+    const [screenings, sessionNotes, clients] = await Promise.all([
       this.screeningRepo.find({ where: { bookingId: In(bookingIds) } }),
+      this.sessionNoteRepo.find({ where: { bookingId: In(bookingIds) } }),
       this.userRepo.find({ where: { id: In(clientIds) } }),
     ]);
 
     const screeningByBooking = new Map(
       screenings.map((s) => [s.bookingId, s]),
     );
+    const sessionNoteByBooking = new Map(
+      sessionNotes.map((n) => [n.bookingId, n]),
+    );
     const clientById = new Map(clients.map((c) => [c.id, c]));
 
     return bookings.map((b) => {
       const screening = screeningByBooking.get(b.id);
+      const sessionNote = sessionNoteByBooking.get(b.id);
       const client = clientById.get(b.clientId);
       const fees = computeFeeBreakdown(
         b.totalPriceVnd,
@@ -145,6 +154,14 @@ export class ExpertBookingsService {
               painLevel: screening.painLevel,
               medicalAlerts: screening.medicalAlerts ?? [],
               notes: screening.notes,
+            }
+          : null,
+        sessionNote: sessionNote
+          ? {
+              muscleJointAssessment: sessionNote.muscleJointAssessment,
+              techniquesPerformed: sessionNote.techniquesPerformed,
+              homeExercises: sessionNote.homeExercises,
+              updatedAt: sessionNote.updatedAt.toISOString(),
             }
           : null,
       };
@@ -379,6 +396,49 @@ export class ExpertBookingsService {
     booking.status = 'COMPLETED';
     booking.checkedOutAt = new Date();
 
+    return this.saveAndHydrate(booking);
+  }
+
+  async upsertSessionNote(
+    expertId: string,
+    role: Role,
+    bookingId: string,
+    dto: UpsertSessionNoteDto,
+  ): Promise<ExpertBookingItem> {
+    const booking = await this.getOwnedExpertBooking(expertId, role, bookingId);
+
+    if (booking.status !== 'COMPLETED') {
+      throw new BadRequestException(
+        'Chỉ có thể ghi chú SOAP Note sau khi đã hoàn thành ca (Check-out).',
+      );
+    }
+
+    const muscleJointAssessment = dto.muscleJointAssessment.trim();
+    const techniquesPerformed = dto.techniquesPerformed.trim();
+    const homeExercises = dto.homeExercises.trim();
+
+    if (
+      muscleJointAssessment.length < 2 ||
+      techniquesPerformed.length < 2 ||
+      homeExercises.length < 2
+    ) {
+      throw new BadRequestException(
+        'Vui lòng điền đầy đủ cả 3 mục SOAP Note (tối thiểu 2 ký tự mỗi mục).',
+      );
+    }
+
+    await this.sessionNoteRepo.upsert(
+      {
+        bookingId: booking.id,
+        expertId,
+        muscleJointAssessment,
+        techniquesPerformed,
+        homeExercises,
+      },
+      ['bookingId'],
+    );
+
+    booking.postSessionNotes = `Đánh giá: ${muscleJointAssessment}\nKỹ thuật: ${techniquesPerformed}\nBài tập tại nhà: ${homeExercises}`;
     return this.saveAndHydrate(booking);
   }
 }

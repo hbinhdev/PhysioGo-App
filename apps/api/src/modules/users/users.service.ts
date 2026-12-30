@@ -538,17 +538,17 @@ export class UsersService {
         },
       );
 
-      for (const slot of dto.weeklySlots) {
+      if (dto.weeklySlots.length > 0) {
         await tx.upsert(
           ExpertAvailability,
-          {
+          dto.weeklySlots.map((slot) => ({
             userId,
             dayOfWeek: slot.dayOfWeek,
             enabled: slot.enabled,
             startTime: slot.startTime,
             endTime: slot.endTime,
             serviceMode: slot.serviceMode,
-          },
+          })),
           ['userId', 'dayOfWeek'],
         );
       }

@@ -367,14 +367,17 @@ describe('UsersService', () => {
         serviceMode: 'HOME',
       }),
     );
+    expect(upsert).toHaveBeenCalledTimes(1);
     expect(upsert).toHaveBeenCalledWith(
       ExpertAvailability,
-      expect.objectContaining({
-        userId: 'u-exp-1',
-        dayOfWeek: 1,
-        startTime: '09:00',
-        endTime: '18:00',
-      }),
+      expect.arrayContaining([
+        expect.objectContaining({
+          userId: 'u-exp-1',
+          dayOfWeek: 1,
+          startTime: '09:00',
+          endTime: '18:00',
+        }),
+      ]),
       ['userId', 'dayOfWeek'],
     );
     expect(res.maxRadiusKm).toBe(15);

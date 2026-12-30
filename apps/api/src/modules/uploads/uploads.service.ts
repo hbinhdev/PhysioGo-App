@@ -54,7 +54,8 @@ export class UploadsService {
       );
     }
 
-    const isPrivate = dto.category !== 'avatar';
+    const isPrivate =
+      dto.category !== 'avatar' && dto.category !== 'check_in';
     const cloudName = this.config.get<string>('CLOUDINARY_CLOUD_NAME');
     const cloudKey = this.config.get<string>('CLOUDINARY_API_KEY');
     const cloudSecret = this.config.get<string>('CLOUDINARY_API_SECRET');

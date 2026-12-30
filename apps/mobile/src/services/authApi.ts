@@ -1,3 +1,4 @@
+import { NativeModules, Platform } from 'react-native';
 import type {
   ExpertAvailabilityConfig,
   WeeklyScheduleSlot,
@@ -11,6 +12,26 @@ function resolveApiBaseUrl(): string {
     throw new Error(
       'Thiếu biến môi trường EXPO_PUBLIC_API_URL trong apps/mobile/.env.'
     );
+  }
+
+  if (__DEV__ && Platform.OS === 'android') {
+    const isLoopback =
+      configured.includes('://localhost:') ||
+      configured.includes('://127.0.0.1:');
+    if (isLoopback) {
+      const scriptUrl = String(
+        (NativeModules as { SourceCode?: { scriptURL?: string } })?.SourceCode
+          ?.scriptURL ?? ''
+      );
+      const match = scriptUrl.match(/^https?:\/\/([^:/]+)/);
+      const metroHost = match?.[1];
+      if (metroHost && metroHost !== 'localhost' && metroHost !== '127.0.0.1') {
+        return configured.replace(
+          /:\/\/(localhost|127\.0\.0\.1):/,
+          `://${metroHost}:`
+        );
+      }
+    }
   }
   return configured;
 }
@@ -216,7 +237,8 @@ export type UploadCategory =
   | 'avatar'
   | 'id_card_front'
   | 'id_card_back'
-  | 'credential';
+  | 'credential'
+  | 'check_in';
 
 export function getCurrentUser(accessToken: string): Promise<AuthUser> {
   return requestJsonGet<AuthUser>('/auth/me', accessToken);
@@ -405,7 +427,10 @@ export async function uploadDocumentFile(
     } as unknown as Blob);
 
     const uploaded = await uploadFormDataWithXhr(presigned.uploadUrl, formData);
-    if (category === 'avatar' && uploaded.secure_url) {
+    if (
+      (category === 'avatar' || category === 'check_in') &&
+      uploaded.secure_url
+    ) {
       return uploaded.secure_url;
     }
     return uploaded.public_id || presigned.key;
@@ -542,4 +567,208 @@ export function deleteServicePackage(
     'DELETE'
   );
 }
+
+export type BookingStatus =
+  | 'PENDING_ACCEPTANCE'
+  | 'CONFIRMED'
+  | 'ON_THE_WAY'
+  | 'CHECKED_IN'
+  | 'COMPLETED'
+  | 'REJECTED'
+  | 'CANCELLED';
+
+export type BookingPaymentMethod = 'ONLINE' | 'CASH';
+
+export interface BookingHealthScreening {
+  painAreas: string[];
+  painLevel: number;
+  medicalAlerts: string[];
+  notes: string | null;
+}
+
+export interface ExpertBookingItem {
+  id: string;
+  clientId: string;
+  clientName: string;
+  clientPhone: string | null;
+  expertId: string;
+  servicePackageId: string | null;
+  serviceName: string;
+  durationMinutes: number;
+  serviceMode: 'HOME' | 'CLINIC';
+  status: BookingStatus;
+  scheduledStart: string;
+  scheduledEnd: string;
+  addressText: string;
+  targetLat: number | null;
+  targetLng: number | null;
+  totalPriceVnd: number;
+  paymentMethod: BookingPaymentMethod;
+  platformFeeVnd: number;
+  expertEarningVnd: number;
+  rejectionReason: string | null;
+  postSessionNotes: string | null;
+  departedAt: string | null;
+  checkedInAt: string | null;
+  checkedInLat: number | null;
+  checkedInLng: number | null;
+  checkedInDistanceMeters: number | null;
+  checkInPhotoUrl: string | null;
+  checkedOutAt: string | null;
+  screening: BookingHealthScreening | null;
+}
+
+export function getMyExpertBookings(
+  accessToken?: string
+): Promise<ExpertBookingItem[]> {
+  return requestJsonGet<ExpertBookingItem[]>(
+    '/expert-bookings/me',
+    accessToken
+  );
+}
+
+export function acceptExpertBooking(
+  bookingId: string,
+  accessToken?: string
+): Promise<ExpertBookingItem> {
+  return requestJson<ExpertBookingItem>(
+    `/expert-bookings/${bookingId}/accept`,
+    {},
+    accessToken,
+    'POST'
+  );
+}
+
+export function rejectExpertBooking(
+  bookingId: string,
+  reason: string,
+  accessToken?: string
+): Promise<ExpertBookingItem> {
+  return requestJson<ExpertBookingItem>(
+    `/expert-bookings/${bookingId}/reject`,
+    { reason },
+    accessToken,
+    'POST'
+  );
+}
+
+export function cancelExpertBooking(
+  bookingId: string,
+  reason: string,
+  accessToken?: string
+): Promise<ExpertBookingItem> {
+  return requestJson<ExpertBookingItem>(
+    `/expert-bookings/${bookingId}/cancel`,
+    { reason },
+    accessToken,
+    'POST'
+  );
+}
+
+export function departExpertBooking(
+  bookingId: string,
+  accessToken?: string
+): Promise<ExpertBookingItem> {
+  return requestJson<ExpertBookingItem>(
+    `/expert-bookings/${bookingId}/depart`,
+    {},
+    accessToken,
+    'POST'
+  );
+}
+
+export function checkInExpertBooking(
+  bookingId: string,
+  checkInPhotoUrl: string,
+  accessToken?: string
+): Promise<ExpertBookingItem> {
+  return requestJson<ExpertBookingItem>(
+    `/expert-bookings/${bookingId}/check-in`,
+    { checkInPhotoUrl },
+    accessToken,
+    'POST'
+  );
+}
+
+export function checkOutExpertBooking(
+  bookingId: string,
+  postSessionNotes?: string,
+  accessToken?: string
+): Promise<ExpertBookingItem> {
+  return requestJson<ExpertBookingItem>(
+    `/expert-bookings/${bookingId}/check-out`,
+    postSessionNotes ? { postSessionNotes } : {},
+    accessToken,
+    'POST'
+  );
+}
+
+export type WalletTransactionType =
+  | 'BOOKING_EARNING'
+  | 'TOP_UP'
+  | 'WITHDRAW'
+  | 'PLATFORM_FEE';
+export type WalletTransactionStatus = 'COMPLETED' | 'PENDING' | 'REJECTED';
+
+export interface WalletTransactionItem {
+  id: string;
+  type: WalletTransactionType;
+  amountVnd: number;
+  status: WalletTransactionStatus;
+  bookingId: string | null;
+  bankName: string | null;
+  bankAccountNumber: string | null;
+  bankAccountName: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface ExpertWalletSummary {
+  balanceVnd: number;
+  pendingWithdrawVnd: number;
+  transactions: WalletTransactionItem[];
+}
+
+export function getMyExpertWallet(
+  accessToken?: string
+): Promise<ExpertWalletSummary> {
+  return requestJsonGet<ExpertWalletSummary>(
+    '/expert-wallet/me',
+    accessToken
+  );
+}
+
+export function topUpExpertWallet(
+  amountVnd: number,
+  note?: string,
+  accessToken?: string
+): Promise<ExpertWalletSummary> {
+  return requestJson<ExpertWalletSummary>(
+    '/expert-wallet/top-up',
+    { amountVnd, note },
+    accessToken,
+    'POST'
+  );
+}
+
+export function withdrawExpertWallet(
+  payload: {
+    amountVnd: number;
+    bankName: string;
+    bankAccountNumber: string;
+    bankAccountName: string;
+    note?: string;
+  },
+  accessToken?: string
+): Promise<ExpertWalletSummary> {
+  return requestJson<ExpertWalletSummary>(
+    '/expert-wallet/withdraw',
+    payload,
+    accessToken,
+    'POST'
+  );
+}
+
+
+
 

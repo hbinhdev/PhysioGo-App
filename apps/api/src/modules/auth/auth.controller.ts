@@ -20,6 +20,7 @@ import {
   OtpDto,
   ResendOtpDto,
   ChangePasswordDto,
+  RefreshTokenDto,
 } from './dto/auth.dto.js';
 @Controller('auth')
 export class AuthController {
@@ -41,9 +42,20 @@ export class AuthController {
       path: '/',
     };
   }
+  private isMobileClient(req: Request): boolean {
+    return (
+      !req.get('origin') && req.get('x-client-platform') === 'mobile'
+    );
+  }
+  private readBearer(req: Request): string {
+    const authHeader = req.get('authorization');
+    if (!authHeader?.startsWith('Bearer ')) return '';
+    return authHeader.slice(7).trim();
+  }
   private write(
     res: Response,
     t: Awaited<ReturnType<AuthService['verifyOtp']>>,
+    includeRefreshToken = false,
   ) {
     res.cookie(this.access, t.access, {
       ...this.options,
@@ -57,6 +69,7 @@ export class AuthController {
     return {
       ...t.user,
       accessToken: t.access,
+      ...(includeRefreshToken ? { refreshToken: t.refresh } : {}),
     };
   }
   private clear(res: Response) {
@@ -71,6 +84,7 @@ export class AuthController {
   @Post('login')
   async login(
     @Body() body: LoginDto,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     const result = await this.auth.login(body);
@@ -78,7 +92,7 @@ export class AuthController {
       res.status(200);
       return {
         requiresOtp: false,
-        ...this.write(res, result),
+        ...this.write(res, result, this.isMobileClient(req)),
       };
     }
     res.status(202);
@@ -97,11 +111,12 @@ export class AuthController {
   @HttpCode(200)
   async firebaseLogin(
     @Body() body: FirebaseLoginDto,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     const result = await this.auth.firebaseLogin(body);
     return {
-      ...this.write(res, result),
+      ...this.write(res, result, this.isMobileClient(req)),
       isNewUser: result.isNewUser,
     };
   }
@@ -111,9 +126,10 @@ export class AuthController {
   @Throttle({ default: { limit: 20, ttl: 60000 } })
   async verifyOtp(
     @Body() body: OtpDto,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    return this.write(res, await this.auth.verifyOtp(body));
+    return this.write(res, await this.auth.verifyOtp(body), this.isMobileClient(req));
   }
   @Public()
   @Post('resend-otp')
@@ -126,22 +142,29 @@ export class AuthController {
   @Post('refresh')
   @HttpCode(200)
   async refresh(
+    @Body() body: RefreshTokenDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    return this.write(
-      res,
-      await this.auth.refresh(readCookie(req, this.refreshName)),
-    );
+    const mobile = this.isMobileClient(req);
+    const token =
+      (mobile ? body?.refreshToken : undefined) ||
+      readCookie(req, this.refreshName);
+    return this.write(res, await this.auth.refresh(token), mobile);
   }
   @Public()
   @Post('logout')
   @HttpCode(204)
-  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    await this.auth.logout(
-      readCookie(req, this.access),
-      readCookie(req, this.refreshName),
-    );
+  async logout(
+    @Body() body: RefreshTokenDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const access = this.readBearer(req) || readCookie(req, this.access);
+    const refresh =
+      (this.isMobileClient(req) ? body?.refreshToken : undefined) ||
+      readCookie(req, this.refreshName);
+    await this.auth.logout(access, refresh);
     this.clear(res);
   }
   @Get('me')

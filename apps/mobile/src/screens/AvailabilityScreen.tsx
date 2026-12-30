@@ -418,7 +418,22 @@ export function AvailabilityScreen({
             {acceptsClinic && (
               <>
                 <View style={styles.fieldGroup}>
-                  <Text style={styles.label}>Quận / huyện phòng khám</Text>
+                  <View style={styles.labelRow}>
+                    <Text style={styles.label}>Quận / huyện phòng khám</Text>
+                    {!!district.trim() && clinicDistrict !== district && (
+                      <Pressable
+                        onPress={() => {
+                          setSuccessMsg(null);
+                          setClinicDistrict(district);
+                        }}
+                        style={styles.syncDistrictBtn}
+                      >
+                        <Text style={styles.syncDistrictText}>
+                          Giống khu vực xuất phát
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
                   <View style={styles.chipWrap}>
                     {DA_NANG_DISTRICTS.map((loc) => {
                       const active = clinicDistrict === loc.district;
@@ -755,6 +770,9 @@ export function AvailabilityScreen({
           setBaseAddress(loc.label);
           setBaseSource(loc.source);
           setDistrict(loc.district ?? '');
+          if (!clinicDistrict.trim() && loc.district) {
+            setClinicDistrict(loc.district);
+          }
         }}
         onClose={() => setLocationPickerOpen(false)}
       />
@@ -1158,6 +1176,25 @@ const styles = StyleSheet.create({
     fontSize: 15.5,
     fontWeight: '700',
     color: COLORS.white,
+  },
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  syncDistrictBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  syncDistrictText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
 });
 

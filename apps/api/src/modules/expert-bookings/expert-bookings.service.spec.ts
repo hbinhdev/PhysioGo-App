@@ -14,6 +14,7 @@ describe('ExpertBookingsService', () => {
   let service: ExpertBookingsService;
   let bookingRepo: Record<string, ReturnType<typeof vi.fn>>;
   let screeningRepo: Record<string, ReturnType<typeof vi.fn>>;
+  let sessionNoteRepo: Record<string, ReturnType<typeof vi.fn>>;
   let userRepo: Record<string, ReturnType<typeof vi.fn>>;
   let walletService: {
     creditBookingEarning: ReturnType<typeof vi.fn>;
@@ -42,6 +43,10 @@ describe('ExpertBookingsService', () => {
       create: vi.fn((d) => d),
       save: vi.fn((d) => Promise.resolve(d)),
     };
+    sessionNoteRepo = {
+      find: vi.fn().mockResolvedValue([]),
+      upsert: vi.fn().mockResolvedValue({}),
+    };
     userRepo = {
       find: vi.fn().mockResolvedValue([
         {
@@ -61,6 +66,7 @@ describe('ExpertBookingsService', () => {
     service = new ExpertBookingsService(
       bookingRepo as never,
       screeningRepo as never,
+      sessionNoteRepo as never,
       userRepo as never,
       walletService as never,
     );
@@ -324,6 +330,89 @@ describe('ExpertBookingsService', () => {
     await expect(
       service.departBooking('expert-1', Role.Expert, 'missing'),
     ).rejects.toThrow(NotFoundException);
+  });
+
+  it('saves 3-field SOAP session note after booking is COMPLETED', async () => {
+    bookingRepo.findOne.mockResolvedValueOnce({
+      id: 'bk-done',
+      clientId: 'client-1',
+      expertId: 'expert-1',
+      servicePackageId: null,
+      serviceName: 'Phục hồi khớp gối',
+      durationMinutes: 60,
+      serviceMode: 'HOME',
+      status: 'COMPLETED',
+      scheduledStart: now,
+      scheduledEnd: new Date(now.getTime() + 3600_000),
+      addressText: '128 Nguyễn Văn Linh',
+      totalPriceVnd: 400000,
+      paymentMethod: 'ONLINE',
+      platformFeeVnd: 60000,
+      expertEarningVnd: 340000,
+    });
+    sessionNoteRepo.find.mockResolvedValueOnce([
+      {
+        bookingId: 'bk-done',
+        expertId: 'expert-1',
+        muscleJointAssessment: 'Giảm co cứng cơ tứ đầu đùi',
+        techniquesPerformed: 'Giải phóng cơ, vận động khớp gối thụ động',
+        homeExercises: 'Co duỗi gối nhẹ 3 hiệp x 10 lần/ngày',
+        updatedAt: now,
+      },
+    ]);
+
+    const updated = await service.upsertSessionNote(
+      'expert-1',
+      Role.Expert,
+      'bk-done',
+      {
+        muscleJointAssessment: 'Giảm co cứng cơ tứ đầu đùi',
+        techniquesPerformed: 'Giải phóng cơ, vận động khớp gối thụ động',
+        homeExercises: 'Co duỗi gối nhẹ 3 hiệp x 10 lần/ngày',
+      },
+    );
+
+    expect(sessionNoteRepo.upsert).toHaveBeenCalledWith(
+      {
+        bookingId: 'bk-done',
+        expertId: 'expert-1',
+        muscleJointAssessment: 'Giảm co cứng cơ tứ đầu đùi',
+        techniquesPerformed: 'Giải phóng cơ, vận động khớp gối thụ động',
+        homeExercises: 'Co duỗi gối nhẹ 3 hiệp x 10 lần/ngày',
+      },
+      ['bookingId'],
+    );
+    expect(updated.sessionNote).toEqual({
+      muscleJointAssessment: 'Giảm co cứng cơ tứ đầu đùi',
+      techniquesPerformed: 'Giải phóng cơ, vận động khớp gối thụ động',
+      homeExercises: 'Co duỗi gối nhẹ 3 hiệp x 10 lần/ngày',
+      updatedAt: now.toISOString(),
+    });
+    expect(updated.postSessionNotes).toContain('Giảm co cứng cơ tứ đầu đùi');
+  });
+
+  it('rejects SOAP session note when booking is not COMPLETED', async () => {
+    bookingRepo.findOne.mockResolvedValueOnce({
+      id: 'bk-active',
+      clientId: 'client-1',
+      expertId: 'expert-1',
+      serviceName: 'Giãn cơ',
+      durationMinutes: 60,
+      serviceMode: 'HOME',
+      status: 'CHECKED_IN',
+      scheduledStart: now,
+      scheduledEnd: new Date(now.getTime() + 3600_000),
+      addressText: '128 Nguyễn Văn Linh',
+      totalPriceVnd: 300000,
+    });
+
+    await expect(
+      service.upsertSessionNote('expert-1', Role.Expert, 'bk-active', {
+        muscleJointAssessment: 'Cơ vai căng',
+        techniquesPerformed: 'Giãn cơ',
+        homeExercises: 'Xoay vai',
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 });
 

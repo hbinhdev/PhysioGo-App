@@ -319,6 +319,19 @@ export interface BookingHealthScreening {
   notes: string | null;
 }
 
+export interface BookingSessionNote {
+  muscleJointAssessment: string;
+  techniquesPerformed: string;
+  homeExercises: string;
+  updatedAt: string;
+}
+
+export interface UpsertSessionNoteRequest {
+  muscleJointAssessment: string;
+  techniquesPerformed: string;
+  homeExercises: string;
+}
+
 export interface ExpertBookingItem {
   id: string;
   clientId: string;
@@ -349,6 +362,7 @@ export interface ExpertBookingItem {
   checkInPhotoUrl: string | null;
   checkedOutAt: string | null;
   screening: BookingHealthScreening | null;
+  sessionNote: BookingSessionNote | null;
 }
 
 export interface CheckInBookingRequest {

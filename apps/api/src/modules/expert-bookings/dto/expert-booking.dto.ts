@@ -36,3 +36,20 @@ export class CheckOutBookingDto {
   postSessionNotes?: string;
 }
 
+export class UpsertSessionNoteDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(1000)
+  muscleJointAssessment: string;
+
+  @IsString()
+  @MinLength(2)
+  @MaxLength(1000)
+  techniquesPerformed: string;
+
+  @IsString()
+  @MinLength(2)
+  @MaxLength(1000)
+  homeExercises: string;
+}
+

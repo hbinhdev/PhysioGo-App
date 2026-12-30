@@ -14,6 +14,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { BookingScreeningSection } from './BookingScreeningSection';
+import { SoapNoteSection } from './SoapNoteSection';
 import {
   acceptExpertBooking,
   ApiError,
@@ -118,65 +120,54 @@ export function BookingDetailModal({
   const canCheckOut = booking.status === 'CHECKED_IN';
   const canCancel = booking.status === 'CONFIRMED';
 
-  const handleAccept = async () => {
+  const runBookingAction = async (
+    action: () => Promise<ExpertBookingItem>,
+    fallbackMessage: string
+  ): Promise<boolean> => {
     setError(null);
     setSubmitting(true);
     try {
-      const updated = await acceptExpertBooking(booking.id, accessToken);
+      const updated = await action();
       onUpdated(updated);
+      return true;
     } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : 'Không thể nhận ca lúc này.'
-      );
+      setError(err instanceof ApiError ? err.message : fallbackMessage);
+      return false;
     } finally {
       setSubmitting(false);
     }
   };
 
+  const handleAccept = () =>
+    void runBookingAction(
+      () => acceptExpertBooking(booking.id, accessToken),
+      'Không thể nhận ca lúc này.'
+    );
+
   const handleSubmitReason = async () => {
-    setError(null);
     const trimmed = reasonText.trim();
     if (trimmed.length < 3) {
       setError('Vui lòng nhập lý do (ít nhất 3 ký tự).');
       return;
     }
-
-    setSubmitting(true);
-    try {
-      const updated =
+    const ok = await runBookingAction(
+      () =>
         reasonMode === 'REJECT'
-          ? await rejectExpertBooking(booking.id, trimmed, accessToken)
-          : await cancelExpertBooking(booking.id, trimmed, accessToken);
+          ? rejectExpertBooking(booking.id, trimmed, accessToken)
+          : cancelExpertBooking(booking.id, trimmed, accessToken),
+      'Không thể cập nhật trạng thái ca.'
+    );
+    if (ok) {
       setReasonMode(null);
       setReasonText('');
-      onUpdated(updated);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : 'Không thể cập nhật trạng thái ca.'
-      );
-    } finally {
-      setSubmitting(false);
     }
   };
 
-  const handleDepart = async () => {
-    setError(null);
-    setSubmitting(true);
-    try {
-      const updated = await departExpertBooking(booking.id, accessToken);
-      onUpdated(updated);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : 'Không thể cập nhật trạng thái Đang đi.'
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const handleDepart = () =>
+    void runBookingAction(
+      () => departExpertBooking(booking.id, accessToken),
+      'Không thể cập nhật trạng thái Đang đi.'
+    );
 
   const handlePickCheckInPhoto = async (useCamera: boolean) => {
     setError(null);
@@ -233,55 +224,30 @@ export function BookingDetailModal({
     }
   };
 
-  const handleConfirmArrived = async () => {
-    setError(null);
+  const handleConfirmArrived = () => {
     if (!checkInPhotoUrl) {
       setError(
         'Vui lòng chụp hoặc chọn ảnh check-in trước khi xác nhận đã đến.'
       );
       return;
     }
-    setSubmitting(true);
-    try {
-      const updated = await checkInExpertBooking(
-        booking.id,
-        checkInPhotoUrl,
-        accessToken
-      );
-      onUpdated(updated);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : 'Không thể xác nhận đã đến lúc này. Vui lòng thử lại.'
-      );
-    } finally {
-      setSubmitting(false);
-    }
+    void runBookingAction(
+      () => checkInExpertBooking(booking.id, checkInPhotoUrl, accessToken),
+      'Không thể xác nhận đã đến lúc này. Vui lòng thử lại.'
+    );
   };
 
-  const handleCheckOut = async () => {
-    setError(null);
-    setSubmitting(true);
-    try {
-      const updated = await checkOutExpertBooking(
-        booking.id,
-        postSessionNotes.trim() || undefined,
-        accessToken
-      );
-      onUpdated(updated);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : 'Không thể hoàn thành ca (Check-out).'
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const handleCheckOut = () =>
+    void runBookingAction(
+      () =>
+        checkOutExpertBooking(
+          booking.id,
+          postSessionNotes.trim() || undefined,
+          accessToken
+        ),
+      'Không thể hoàn thành ca (Check-out).'
+    );
 
-  const screening = booking.screening;
   const displayPhotoUrl = checkInPhotoUrl || booking.checkInPhotoUrl;
 
   return (
@@ -406,7 +372,7 @@ export function BookingDetailModal({
                   onChangeText={setReasonText}
                   placeholder={
                     reasonMode === 'REJECT'
-                      ? 'VD: Cảnh báo y tế vượt phạm vi an toàn...'
+                      ? 'VD: Tình trạng khách vượt phạm vi giãn cơ an toàn...'
                       : 'VD: Có sự cố đột xuất không thể di chuyển...'
                   }
                   placeholderTextColor={COLORS.textPlaceholder}
@@ -494,89 +460,39 @@ export function BookingDetailModal({
               </View>
             )}
 
-            {/* Post-session Notes input (when CHECKED_IN) or display (when COMPLETED) */}
-            {(canCheckOut || booking.postSessionNotes) && (
+            {/* SOAP Note 3-field Form (right after Check-out / COMPLETED) */}
+            {booking.status === 'COMPLETED' ? (
+              <SoapNoteSection
+                booking={booking}
+                accessToken={accessToken}
+                onUpdated={onUpdated}
+              />
+            ) : canCheckOut ? (
               <View style={styles.sectionCard}>
                 <Text style={styles.sectionTitle}>
-                  Ghi chú chuyên môn sau buổi tập
+                  Ghi chú nhanh trước khi Check-out (tùy chọn)
                 </Text>
-                {canCheckOut ? (
-                  <TextInput
-                    style={styles.textArea}
-                    value={postSessionNotes}
-                    onChangeText={setPostSessionNotes}
-                    placeholder="Tình trạng cơ/khớp sau buổi tập, bài tập về nhà khuyến nghị..."
-                    placeholderTextColor={COLORS.textPlaceholder}
-                    multiline
-                    maxLength={1000}
-                  />
-                ) : (
-                  <Text style={styles.notesText}>
-                    {booking.postSessionNotes}
-                  </Text>
-                )}
+                <TextInput
+                  style={styles.textArea}
+                  value={postSessionNotes}
+                  onChangeText={setPostSessionNotes}
+                  placeholder="Ghi chú nhanh nếu có, hoặc bấm Check-out để nhập SOAP Note 3 mục..."
+                  placeholderTextColor={COLORS.textPlaceholder}
+                  multiline
+                  maxLength={1000}
+                />
               </View>
-            )}
-
-            {/* Health Screening */}
-            <View style={styles.sectionCard}>
-              <View style={styles.screeningHead}>
-                <Text style={styles.sectionTitle}>Phiếu sàng lọc y tế</Text>
-                {screening && (
-                  <View style={styles.painBadge}>
-                    <Text style={styles.painBadgeText}>
-                      Mức đau: {screening.painLevel}/10
-                    </Text>
-                  </View>
-                )}
-              </View>
-
-              {!screening ? (
-                <Text style={styles.emptyText}>
-                  Khách chưa điền phiếu sàng lọc cho ca này.
+            ) : booking.postSessionNotes ? (
+              <View style={styles.sectionCard}>
+                <Text style={styles.sectionTitle}>
+                  Ghi chú sau buổi giãn cơ & phục hồi
                 </Text>
-              ) : (
-                <>
-                  {screening.medicalAlerts.length > 0 && (
-                    <View style={styles.alertBox}>
-                      <View style={styles.alertHeader}>
-                        <Ionicons
-                          name="warning"
-                          size={16}
-                          color={COLORS.danger}
-                        />
-                        <Text style={styles.alertTitle}>
-                          Cảnh báo y tế / Lưu ý an toàn
-                        </Text>
-                      </View>
-                      {screening.medicalAlerts.map((alert) => (
-                        <Text key={alert} style={styles.alertItem}>
-                          • {alert}
-                        </Text>
-                      ))}
-                    </View>
-                  )}
+                <Text style={styles.notesText}>{booking.postSessionNotes}</Text>
+              </View>
+            ) : null}
 
-                  <View style={styles.subGroup}>
-                    <Text style={styles.subLabel}>Vùng đau / cần trị liệu</Text>
-                    <View style={styles.chipRow}>
-                      {screening.painAreas.map((area) => (
-                        <View key={area} style={styles.chip}>
-                          <Text style={styles.chipText}>{area}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-
-                  {screening.notes ? (
-                    <View style={styles.subGroup}>
-                      <Text style={styles.subLabel}>Ghi chú của khách</Text>
-                      <Text style={styles.notesText}>{screening.notes}</Text>
-                    </View>
-                  ) : null}
-                </>
-              )}
-            </View>
+            {/* Safety Screening */}
+            <BookingScreeningSection screening={booking.screening} />
           </ScrollView>
 
           {/* Action Footer */}

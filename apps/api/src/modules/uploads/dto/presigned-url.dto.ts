@@ -5,6 +5,7 @@ export const ALLOWED_UPLOAD_CATEGORIES = [
   'id_card_front',
   'id_card_back',
   'credential',
+  'check_in',
 ] as const;
 
 export const ALLOWED_CONTENT_TYPES = [

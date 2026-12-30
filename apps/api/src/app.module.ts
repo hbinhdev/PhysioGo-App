@@ -1,7 +1,9 @@
-import { BookingsModule } from './modules/bookings/bookings.module.js';
 import { ProvidersModule } from './modules/providers/providers.module.js';
+import { BookingsModule } from './modules/bookings/bookings.module.js';
+import { ExpertBookingsModule } from './modules/expert-bookings/expert-bookings.module.js';
 import { ServicesModule } from './modules/services/services.module.js';
 import { ExpertsModule } from './modules/experts/experts.module.js';
+import { WalletModule } from './modules/wallet/wallet.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { AuthGuard } from './modules/auth/auth.guard.js';
 import { UsersModule } from './modules/users/users.module.js';
@@ -78,7 +80,9 @@ import { HealthController } from './health/health.controller.js';
     ProvidersModule,
     ServicesModule,
     BookingsModule,
+    ExpertBookingsModule,
     ExpertsModule,
+    WalletModule,
     ThrottlerModule.forRoot([
       {
         ttl: 60000,

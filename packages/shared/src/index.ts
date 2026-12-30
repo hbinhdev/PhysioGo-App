@@ -301,3 +301,102 @@ export interface PlaceDetailsResponse {
 }
 
 
+export type BookingStatus =
+  | 'PENDING_ACCEPTANCE'
+  | 'CONFIRMED'
+  | 'ON_THE_WAY'
+  | 'CHECKED_IN'
+  | 'COMPLETED'
+  | 'REJECTED'
+  | 'CANCELLED';
+
+export type BookingPaymentMethod = 'ONLINE' | 'CASH';
+
+export interface BookingHealthScreening {
+  painAreas: string[];
+  painLevel: number;
+  medicalAlerts: string[];
+  notes: string | null;
+}
+
+export interface ExpertBookingItem {
+  id: string;
+  clientId: string;
+  clientName: string;
+  clientPhone: string | null;
+  expertId: string;
+  servicePackageId: string | null;
+  serviceName: string;
+  durationMinutes: number;
+  serviceMode: 'HOME' | 'CLINIC';
+  status: BookingStatus;
+  scheduledStart: string;
+  scheduledEnd: string;
+  addressText: string;
+  targetLat: number | null;
+  targetLng: number | null;
+  totalPriceVnd: number;
+  paymentMethod: BookingPaymentMethod;
+  platformFeeVnd: number;
+  expertEarningVnd: number;
+  rejectionReason: string | null;
+  postSessionNotes: string | null;
+  departedAt: string | null;
+  checkedInAt: string | null;
+  checkedInLat: number | null;
+  checkedInLng: number | null;
+  checkedInDistanceMeters: number | null;
+  checkInPhotoUrl: string | null;
+  checkedOutAt: string | null;
+  screening: BookingHealthScreening | null;
+}
+
+export interface CheckInBookingRequest {
+  checkInPhotoUrl: string;
+  lat?: number;
+  lng?: number;
+}
+
+export type WalletTransactionType =
+  | 'BOOKING_EARNING'
+  | 'TOP_UP'
+  | 'WITHDRAW'
+  | 'PLATFORM_FEE';
+export type WalletTransactionStatus = 'COMPLETED' | 'PENDING' | 'REJECTED';
+
+export interface WalletTransactionItem {
+  id: string;
+  type: WalletTransactionType;
+  amountVnd: number;
+  status: WalletTransactionStatus;
+  bookingId: string | null;
+  bankName: string | null;
+  bankAccountNumber: string | null;
+  bankAccountName: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface ExpertWalletSummary {
+  balanceVnd: number;
+  pendingWithdrawVnd: number;
+  transactions: WalletTransactionItem[];
+}
+
+export interface WalletTopUpRequest {
+  amountVnd: number;
+  note?: string;
+}
+
+export interface WalletWithdrawRequest {
+  amountVnd: number;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountName: string;
+  note?: string;
+}
+
+
+
+
+

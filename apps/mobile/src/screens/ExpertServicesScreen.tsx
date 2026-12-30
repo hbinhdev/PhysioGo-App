@@ -6,6 +6,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
@@ -54,6 +55,7 @@ export function ExpertServicesScreen({
   onBack,
 }: ExpertServicesScreenProps) {
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<ExpertServiceCatalogResponse | null>(
@@ -72,22 +74,27 @@ export function ExpertServicesScreen({
   const [homePriceText, setHomePriceText] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
 
-  const loadCatalog = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getMyServiceCatalog(authUser.accessToken);
-      setCatalog(data);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : 'Không thể tải danh mục gói dịch vụ.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [authUser.accessToken]);
+  const loadCatalog = useCallback(
+    async (isRefresh = false) => {
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const data = await getMyServiceCatalog(authUser.accessToken);
+        setCatalog(data);
+      } catch (err) {
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : 'Không thể tải danh mục gói dịch vụ.'
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [authUser.accessToken]
+  );
 
   useEffect(() => {
     void loadCatalog();
@@ -339,6 +346,14 @@ export function ExpertServicesScreen({
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void loadCatalog(true)}
+              colors={[COLORS.primary]}
+              tintColor={COLORS.primary}
+            />
+          }
         >
           {error && (
             <View style={styles.errorBanner}>
